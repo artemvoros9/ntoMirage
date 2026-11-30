@@ -27,7 +27,8 @@ foreach ($name in @('Unity.InputSystem.dll', 'UnityEngine.UI.dll', 'Unity.Render
     if (Test-Path $candidate) { $refs.Add($candidate) }
 }
 
-$sources = Get-ChildItem (Join-Path $root 'Assets\Radiation\Runtime') -Filter *.cs | ForEach-Object { $_.FullName }
+$sources = Get-ChildItem (Join-Path $root 'Assets\Radiation\Runtime') -Filter *.cs -Recurse | ForEach-Object { $_.FullName }
+if ($sources.Count -eq 0) { throw 'No Runtime C# sources found.' }
 
 $argList = New-Object System.Collections.Generic.List[string]
 $argList.Add($csc)

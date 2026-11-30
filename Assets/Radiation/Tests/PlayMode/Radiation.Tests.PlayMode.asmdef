@@ -1,0 +1,14 @@
+{
+  "name": "Radiation.Tests.PlayMode",
+  "rootNamespace": "RadiationSimulation.Tests",
+  "references": ["Radiation.Runtime"],
+  "includePlatforms": [],
+  "optionalUnityReferences": ["TestAssemblies"],
+  "defineConstraints": [],
+  "versionDefines": [],
+  "autoReferenced": true,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "allowUnsafeCode": false,
+  "noEngineReferences": false
+}

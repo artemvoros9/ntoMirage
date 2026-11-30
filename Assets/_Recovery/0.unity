@@ -149,6 +149,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::RadiationSimulation.RadiationSource
   particlePrefab: {fileID: 7100000000000001, guid: 8d95ad55c7e976546beddf29acebc625, type: 3}
+  particleType: 0
   emissionRate: 40
   maxParticles: 500
   particleSpeed: 8
@@ -2052,6 +2053,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::RadiationSimulation.RadiationSource
   particlePrefab: {fileID: 7100000000000001, guid: 8d95ad55c7e976546beddf29acebc625, type: 3}
+  particleType: 0
   emissionRate: 40
   maxParticles: 500
   particleSpeed: 8
