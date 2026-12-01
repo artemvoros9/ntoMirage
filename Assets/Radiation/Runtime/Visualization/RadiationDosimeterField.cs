@@ -38,11 +38,17 @@ namespace RadiationSimulation
         private MaterialPropertyBlock instancePropertyBlock;
         private bool useInstancedVisuals;
         private const int BatchSize = 128;
-        private readonly Matrix4x4[] matrixBatch = new Matrix4x4[BatchSize];
-        private readonly Vector4[] colorBatchValues = new Vector4[BatchSize];
-        private readonly Vector4[] emissionBatchValues = new Vector4[BatchSize];
         private float colorElapsed;
         private int colorFrames = 3;
+        // DrawMeshInstanced submissions are frame-local; cache the expensive
+        // per-dosimeter matrices/colors and rebuild them only when needed.
+        private bool instancedVisualsDirty = true;
+        private readonly List<Matrix4x4[]> cachedMatrices = new();
+        private readonly List<Vector4[]> cachedColors = new();
+        private readonly List<Vector4[]> cachedEmissions = new();
+        private readonly List<int> cachedBatchCounts = new();
+        private GameObject builtPrefab;
+        private bool forceRecreate;
         private RadiationDosimeter selectedDosimeter;
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
@@ -102,6 +108,7 @@ namespace RadiationSimulation
             dosimeterPrefab = prefab;
             colorTarget = target;
             colorTargetPath = path;
+            forceRecreate = true;
             Rebuild();
         }
 
@@ -134,9 +141,13 @@ namespace RadiationSimulation
         }
         public void Configure(int newCount, float newSize, float newSpacing)
         {
-            dosimeterCount = Mathf.Clamp(newCount, 1, maximumDosimeters);
-            sphereSize = Mathf.Max(.01f, newSize);
-            spacing = Mathf.Max(.01f, newSpacing);
+            newCount = Mathf.Clamp(newCount, 1, maximumDosimeters);
+            newSize = Mathf.Max(.01f, newSize);
+            newSpacing = Mathf.Max(.01f, newSpacing);
+            if (dosimeterCount == newCount && sphereSize == newSize && spacing == newSpacing) return;
+            dosimeterCount = newCount;
+            sphereSize = newSize;
+            spacing = newSpacing;
             Rebuild();
         }
 
@@ -224,6 +235,7 @@ namespace RadiationSimulation
             int previous = dosimeters.IndexOf(selectedDosimeter);
             if (previous >= 0 && renderers[previous] != null) renderers[previous].enabled = false;
             selectedDosimeter = dosimeter;
+            instancedVisualsDirty = true;
             int index = dosimeters.IndexOf(dosimeter);
             if (index >= 0 && renderers[index] != null) renderers[index].enabled = true;
         }
@@ -231,6 +243,11 @@ namespace RadiationSimulation
         private void ConfigureInstancing()
         {
             useInstancedVisuals = false;
+            cachedMatrices.Clear();
+            cachedColors.Clear();
+            cachedEmissions.Clear();
+            cachedBatchCounts.Clear();
+            instancedVisualsDirty = true;
             if (instanceMaterial != null)
             {
                 if (Application.isPlaying) Destroy(instanceMaterial);
@@ -344,6 +361,15 @@ namespace RadiationSimulation
             renderers.Add(renderer);
         }
 
+        private void RetireReceiver(GameObject child)
+        {
+            if (child == null) return;
+            child.SetActive(false);
+            child.transform.SetParent(null);
+            if (Application.isPlaying) Destroy(child);
+            else DestroyImmediate(child);
+        }
+
         private void ClearReceivers()
         {
             foreach (var dosimeter in dosimeters)
@@ -351,20 +377,30 @@ namespace RadiationSimulation
             dosimeters.Clear(); displayedDose.Clear(); colorVelocity.Clear(); displayedColors.Clear(); renderers.Clear();
             colorFrames = 3;
             colorElapsed = 0f;
+            instancedVisualsDirty = true;
         }
 
         private void Update()
         {
             colorElapsed += Time.unscaledDeltaTime;
             bool refresh = ++colorFrames >= 4;
+            bool valuesChanged = false;
             if (refresh)
             {
-                for (int i = 0; i < dosimeters.Count; i++) displayedColors[i] = UpdateDisplayedColor(i, colorElapsed);
+                for (int i = 0; i < dosimeters.Count; i++)
+                {
+                    Color previous = displayedColors[i];
+                    displayedColors[i] = UpdateDisplayedColor(i, colorElapsed);
+                    valuesChanged |= displayedColors[i] != previous;
+                }
                 colorElapsed = 0f;
                 colorFrames = 0;
             }
             if (useInstancedVisuals)
             {
+                if (valuesChanged) instancedVisualsDirty = true;
+                // DrawMeshInstanced is frame-local, so it must be submitted each
+                // frame; color/matrix preparation is still throttled below.
                 UpdateInstancedVisuals();
                 return;
             }
@@ -401,7 +437,19 @@ namespace RadiationSimulation
         private void UpdateInstancedVisuals()
         {
             if (instanceMesh == null || instanceMaterial == null) return;
+            if (!instancedVisualsDirty && cachedBatchCounts.Count > 0)
+            {
+                for (int batch = 0; batch < cachedBatchCounts.Count; batch++)
+                    DrawInstanceBatch(cachedBatchCounts[batch], cachedMatrices[batch], cachedColors[batch], cachedEmissions[batch]);
+                return;
+            }
+            cachedBatchCounts.Clear();
+            int batchIndex = 0;
+            EnsureBatch(batchIndex);
             int count = 0;
+            Matrix4x4[] matrices = cachedMatrices[batchIndex];
+            Vector4[] colors = cachedColors[batchIndex];
+            Vector4[] emissions = cachedEmissions[batchIndex];
             for (int i = 0; i < dosimeters.Count; i++)
             {
                 RadiationDosimeter dosimeter = dosimeters[i];
@@ -419,27 +467,51 @@ namespace RadiationSimulation
                     renderer.SetPropertyBlock(instancePropertyBlock);
                     continue;
                 }
-                matrixBatch[count] = renderer.localToWorldMatrix;
-                colorBatchValues[count] = color;
-                emissionBatchValues[count] = color * (.15f + displayedDose[i] * 1.5f);
+                matrices[count] = renderer.localToWorldMatrix;
+                colors[count] = color;
+                emissions[count] = color * (.15f + displayedDose[i] * 1.5f);
                 count++;
-                if (count == matrixBatch.Length)
+                if (count == matrices.Length)
                 {
-                    DrawInstanceBatch(count);
+                    cachedBatchCounts.Add(count);
+                    batchIndex++;
+                    EnsureBatch(batchIndex);
+                    matrices = cachedMatrices[batchIndex];
+                    colors = cachedColors[batchIndex];
+                    emissions = cachedEmissions[batchIndex];
                     count = 0;
                 }
             }
-            if (count != 0) DrawInstanceBatch(count);
+            if (count != 0) cachedBatchCounts.Add(count);
+            else if (batchIndex < cachedMatrices.Count)
+            {
+                cachedMatrices.RemoveAt(batchIndex);
+                cachedColors.RemoveAt(batchIndex);
+                cachedEmissions.RemoveAt(batchIndex);
+            }
+            instancedVisualsDirty = false;
+            for (int batch = 0; batch < cachedBatchCounts.Count; batch++)
+                DrawInstanceBatch(cachedBatchCounts[batch], cachedMatrices[batch], cachedColors[batch], cachedEmissions[batch]);
         }
 
-        private void DrawInstanceBatch(int count)
+        private void EnsureBatch(int index)
+        {
+            while (cachedMatrices.Count <= index)
+            {
+                cachedMatrices.Add(new Matrix4x4[BatchSize]);
+                cachedColors.Add(new Vector4[BatchSize]);
+                cachedEmissions.Add(new Vector4[BatchSize]);
+            }
+        }
+
+        private void DrawInstanceBatch(int count, Matrix4x4[] matrices, Vector4[] colors, Vector4[] emissions)
         {
             if (instancePropertyBlock == null) instancePropertyBlock = new MaterialPropertyBlock();
             instancePropertyBlock.Clear();
-            instancePropertyBlock.SetVectorArray(ColorId, colorBatchValues);
-            instancePropertyBlock.SetVectorArray(BaseColorId, colorBatchValues);
-            instancePropertyBlock.SetVectorArray(EmissionColorId, emissionBatchValues);
-            Graphics.DrawMeshInstanced(instanceMesh, 0, instanceMaterial, matrixBatch, count, instancePropertyBlock,
+            instancePropertyBlock.SetVectorArray(ColorId, colors);
+            instancePropertyBlock.SetVectorArray(BaseColorId, colors);
+            instancePropertyBlock.SetVectorArray(EmissionColorId, emissions);
+            Graphics.DrawMeshInstanced(instanceMesh, 0, instanceMaterial, matrices, count, instancePropertyBlock,
                 ShadowCastingMode.Off, false, gameObject.layer, null, LightProbeUsage.Off, null);
         }
         public void ResetDose()
@@ -460,16 +532,23 @@ namespace RadiationSimulation
                 Debug.LogError("Назначьте модель Dosimeter.prefab.", this);
                 return;
             }
+            // Slider edits reuse existing receivers instead of destroying the entire
+            // field (and its physics shapes) on every mouse movement.
+            var reusable = new List<GameObject>(dosimeters.Count);
+            bool reuse = !forceRecreate && builtPrefab == dosimeterPrefab;
             ClearReceivers();
-            for (int i=transform.childCount-1; i>=0; i--)
+            for (int i = 0; i < transform.childCount; i++)
             {
                 GameObject child = transform.GetChild(i).gameObject;
-                if (child.GetComponent<RadiationDosimeter>() == null) continue;
-                child.SetActive(false);
-                child.transform.SetParent(null);
-                if (Application.isPlaying) Destroy(child);
-                else DestroyImmediate(child);
+                if (child.GetComponent<RadiationDosimeter>() != null) reusable.Add(child);
             }
+            if (!reuse)
+            {
+                foreach (GameObject child in reusable) RetireReceiver(child);
+                reusable.Clear();
+            }
+            builtPrefab = dosimeterPrefab;
+            forceRecreate = false;
             SnapToDemoFloor();
             selectedDosimeter = null;
             instanceMesh = null;
@@ -497,11 +576,25 @@ namespace RadiationSimulation
                 return aDistance.CompareTo(bDistance);
             });
 
+            GameObject floor = GameObject.Find("Demo Floor");
+            Collider floorCollider = floor != null ? floor.GetComponent<Collider>() : null;
+            Renderer floorRenderer = floor != null ? floor.GetComponent<Renderer>() : null;
+            float floorHeight = floorCollider != null ? floorCollider.bounds.max.y
+                : floorRenderer != null ? floorRenderer.bounds.max.y : floor != null ? floor.transform.position.y : 0f;
             for (int i = 0; i < count; i++)
             {
                 int x = cells[i].x;
                 int z = cells[i].y;
-                var go = Instantiate(dosimeterPrefab, transform);
+                GameObject go;
+                if (reuse && i < reusable.Count)
+                {
+                    go = reusable[i];
+                    go.SetActive(true);
+                }
+                else
+                {
+                    go = Instantiate(dosimeterPrefab, transform);
+                }
                 go.name = $"Dosimeter_{i:000}";
                 go.transform.SetParent(transform, false);
                 go.transform.localPosition = useGrid
@@ -519,10 +612,13 @@ namespace RadiationSimulation
                 if (d == null) d = go.AddComponent<RadiationDosimeter>();
                 d.Configure(doseToRed);
                 Track(d, colorRenderer);
-                PlaceOnDemoFloor(go.transform);
+                PlaceOnFloor(go.transform, floorHeight);
                 if (useInstancedVisuals && instanceMesh != null && colorRenderer != null)
                     colorRenderer.enabled = false;
             }
+            if (reuse)
+                for (int i = count; i < reusable.Count; i++)
+                    RetireReceiver(reusable[i]);
         }
         private void OnValidate()
         {

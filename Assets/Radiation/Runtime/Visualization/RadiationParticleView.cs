@@ -12,6 +12,7 @@ namespace RadiationSimulation
         private static readonly int ColorId = Shader.PropertyToID("_ParticleColor");
         private readonly Dictionary<RadiationParticle, Mesh> prefabMeshes = new();
         private readonly Dictionary<(Mesh mesh, int layer), Batch> batches = new();
+        private RadiationParticleModels particleModels;
         private readonly Dictionary<RadiationParticle, TrailRenderer> gammaTrails = new();
         private Material material;
         private Material trailMaterial;
@@ -43,6 +44,7 @@ namespace RadiationSimulation
             instance = this;
             DontDestroyOnLoad(gameObject);
             RadiationSimulationEvents.ParticleDespawned += OnParticleDespawned;
+            particleModels = Resources.Load<RadiationParticleModels>("ParticleModels");
             Shader shader = Resources.Load<Shader>("ParticleInstanced");
             if (shader != null) material = new Material(shader) { enableInstancing = true };
             else Debug.LogError("Missing Resources/ParticleInstanced shader.", this);
@@ -93,7 +95,8 @@ namespace RadiationSimulation
                 }
                 RadiationParticle prefab = source.ParticlePrefab;
                 if (prefab == null) continue;
-                if (!prefabMeshes.TryGetValue(prefab, out Mesh mesh))
+                Mesh mesh = particleModels != null ? particleModels.For(particle.ParticleType) : null;
+                if (mesh == null && !prefabMeshes.TryGetValue(prefab, out mesh))
                 {
                     var filter = prefab.GetComponentInChildren<MeshFilter>(true);
                     mesh = filter != null ? filter.sharedMesh : null;
@@ -107,12 +110,8 @@ namespace RadiationSimulation
                 float alpha = particle.IntensityRatio;
                 if (alpha <= 0f) continue;
                 float size = Mathf.Lerp(source.MinParticleSize, source.MaxParticleSize, alpha);
-                Color color = particle.ParticleType switch
-                {
-                    RadiationParticleType.Beta => new Color(.22f, .75f, 1f, alpha),
-                    RadiationParticleType.Gamma => new Color(1f, .92f, .18f, alpha),
-                    _ => new Color(1f, .59f, .16f, alpha)
-                };
+                // Keep the model's original appearance; only intensity controls opacity.
+                Color color = new Color(.178257f, .906332f, .087915f, alpha);
                 Bounds bounds = mesh.bounds;
                 float diameter = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
                 float scale = size / Mathf.Max(.0001f, diameter);

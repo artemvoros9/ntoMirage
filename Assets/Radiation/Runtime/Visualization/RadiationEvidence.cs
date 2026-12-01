@@ -11,8 +11,8 @@ namespace RadiationSimulation
     /// <summary>Opt-in smoke test, screenshots and a 5000-particle Development Player capture.</summary>
     internal sealed class RadiationEvidence : MonoBehaviour
     {
-        // Имена соответствуют реально существующим сценам в Assets/Scenes.
-        private static readonly string[] Scenes = { "Scenario_ConcreteAttenuation", "Scenario_MirrorMagnet", "demio" };
+        // Имена соответствуют сценам, доступным в меню и Assets/Scenes.
+        private static readonly string[] Scenes = { "1", "2", "3" };
         private string folder;
         private bool smokePassed = true;
 

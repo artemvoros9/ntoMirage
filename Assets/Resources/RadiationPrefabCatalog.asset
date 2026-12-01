@@ -1,0 +1,21 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2f2bcb3d9d4e4cc39d4a7fba4f2e7d11, type: 3}
+  m_Name: RadiationPrefabCatalog
+  m_EditorClassIdentifier: Radiation.Runtime::RadiationSimulation.RadiationPrefabCatalog
+  barrier: {fileID: 686328714037498781, guid: b85ae8aef8243074f8c70dd0248ebe27, type: 3}
+  leadWall: {fileID: 1224113302672548242, guid: 1b9abd02aa1fa394fa09ce3eada99755, type: 3}
+  lead: {fileID: 6063632129685861892, guid: 68c5da082b9eb4d42921ab7aa375579f, type: 3}
+  mirror: {fileID: 1445766564791726085, guid: 6f8075c5a4c173948b285118279439ca, type: 3}
+  magnet: {fileID: 4954202241527752448, guid: 43ed0d93a9cdaa9459dc5ffca4a54a93, type: 3}
+  dosimeter: {fileID: 5338074723865532413, guid: 84409d788c7849641aafe91d3c288975, type: 3}
+  source: {fileID: 7880507670679806327, guid: 89dd69e9645dbbd41a98e0b5504c3bd6, type: 3}

@@ -1,6 +1,6 @@
 Shader "Radiation/Particle Instanced"
 {
-    Properties { _ParticleColor ("Particle Color", Color) = (1,0.59,0.16,1) }
+    Properties { _ParticleColor ("Particle Opacity", Color) = (1,1,1,1) }
     SubShader
     {
         Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Transparent" "Queue"="Transparent" }

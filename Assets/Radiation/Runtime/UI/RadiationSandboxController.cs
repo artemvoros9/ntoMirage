@@ -87,6 +87,9 @@ namespace RadiationSimulation
                 return;
             }
             instance = this;
+            if (prefabCatalog == null)
+                prefabCatalog = Resources.Load<RadiationPrefabCatalog>(RadiationPrefabCatalog.ResourcePath);
+            ReportCatalogProblems();
             DontDestroyOnLoad(gameObject);
             SceneManager.sceneLoaded += OnSceneLoaded;
             lastCpuTicks = Process.GetCurrentProcess().TotalProcessorTime.Ticks;
@@ -161,10 +164,119 @@ namespace RadiationSimulation
                 sceneCountersTimer = 0f;
             }
             if (KeyTogglePanel()) showPanel = !showPanel;
+            if (placementKind != PlacementKind.None && PlacementCancelPressed()) CancelPlacement();
             HandlePanelDragging();
             EnsureInteractionColliders();
             if (!staticCamera) HandleCameraNavigation();
             HandleSelectionAndDragging();
+            // Не оставляем модели пересекающимися после прямой правки Transform,
+            // поворота, изменения масштаба или появления в сцене.
+            ResolveAllObjectOverlaps();
+        }
+
+        /// <summary>Пересекается ли выбранная модель с другой моделью сцены.</summary>
+        public static bool HasExternalOverlap(Transform movingRoot)
+        {
+            if (movingRoot == null || ModelOverlapGuard.IsDosimeterFieldSensor(movingRoot)) return false;
+            Physics.SyncTransforms();
+            foreach (var component in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+            {
+                if (component is not IInspectable inspectable || !inspectable.CanBeSelected) continue;
+                if (ModelOverlapGuard.IsDosimeterFieldSensor(component.transform)) continue;
+                Transform otherRoot = GetMovementTransform(component);
+                if (otherRoot == null || otherRoot == movingRoot || otherRoot.IsChildOf(movingRoot) || movingRoot.IsChildOf(otherRoot)) continue;
+                if (TryGetModelSeparation(movingRoot, otherRoot, out _, out _)) return true;
+            }
+            return false;
+        }
+
+        private static bool TryGetModelSeparation(Transform moving, Transform other, out Vector3 direction, out float distance)
+        {
+            direction = Vector3.zero;
+            distance = 0f;
+            foreach (Collider first in moving.GetComponentsInChildren<Collider>(true))
+            {
+                if (first == null || !first.enabled || !first.gameObject.activeInHierarchy || first.isTrigger) continue;
+                foreach (Collider second in other.GetComponentsInChildren<Collider>(true))
+                {
+                    if (second == null || !second.enabled || !second.gameObject.activeInHierarchy || second.isTrigger) continue;
+                    if (!TryGetSeparation(first, second, out Vector3 axis, out float depth) || depth <= 0.0001f) continue;
+                    if (depth <= distance) continue;
+                    direction = axis;
+                    distance = depth;
+                }
+            }
+            return distance > 0.0001f;
+        }
+
+        private static bool TryGetSeparation(Collider first, Collider second, out Vector3 direction, out float distance)
+        {
+            // ComputePenetration не поддерживает невыпуклый MeshCollider. Для него
+            // пользуемся Bounds; это также улавливает полное вложение коллайдера.
+            bool convex = (first is not MeshCollider aMesh || aMesh.convex) &&
+                          (second is not MeshCollider bMesh || bMesh.convex);
+            if (convex && Physics.ComputePenetration(first, first.transform.position, first.transform.rotation,
+                    second, second.transform.position, second.transform.rotation, out direction, out distance))
+                return true;
+            if (convex)
+            {
+                direction = Vector3.zero;
+                distance = 0f;
+                return false;
+            }
+            Bounds a = first.bounds;
+            Bounds b = second.bounds;
+            if (!a.Intersects(b))
+            {
+                direction = Vector3.zero;
+                distance = 0f;
+                return false;
+            }
+            float x = Mathf.Min(a.max.x - b.min.x, b.max.x - a.min.x);
+            float y = Mathf.Min(a.max.y - b.min.y, b.max.y - a.min.y);
+            float z = Mathf.Min(a.max.z - b.min.z, b.max.z - a.min.z);
+            if (x <= 0f || y <= 0f || z <= 0f)
+            {
+                direction = Vector3.zero;
+                distance = 0f;
+                return false;
+            }
+            if (x <= y && x <= z) { direction = a.center.x < b.center.x ? Vector3.left : Vector3.right; distance = x; }
+            else if (y <= z) { direction = a.center.y < b.center.y ? Vector3.down : Vector3.up; distance = y; }
+            else { direction = a.center.z < b.center.z ? Vector3.back : Vector3.forward; distance = z; }
+            return true;
+        }
+
+        private void ResolveAllObjectOverlaps()
+        {
+            var roots = new List<Transform>();
+            var seen = new HashSet<Transform>();
+            foreach (var component in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+            {
+                if (component is not IInspectable inspectable || !inspectable.CanBeSelected) continue;
+                if (ModelOverlapGuard.IsDosimeterFieldSensor(component.transform)) continue;
+                Transform root = GetMovementTransform(component);
+                if (root != null && seen.Add(root)) roots.Add(root);
+            }
+            for (int pass = 0; pass < 3; pass++)
+            {
+                bool changed = false;
+                for (int i = 0; i < roots.Count; i++)
+                {
+                    Transform moving = roots[i];
+                    if (moving == null) continue;
+                    for (int j = 0; j < roots.Count; j++)
+                    {
+                        Transform other = roots[j];
+                        if (i == j || other == null || other.IsChildOf(moving) || moving.IsChildOf(other)) continue;
+                        if (!TryGetModelSeparation(moving, other, out Vector3 direction, out float distance)) continue;
+                        moving.position += direction * (distance + 0.001f);
+                        Physics.SyncTransforms();
+                        changed = true;
+                    }
+                }
+                if (!changed) break;
+            }
         }
 
         private void EnsureInteractionColliders()
@@ -309,7 +421,12 @@ namespace RadiationSimulation
                 Camera cam = GetActiveCamera();
                 if (placementKind != PlacementKind.None)
                 {
-                    if (cam != null) PlaceObject(cam);
+                    if (cam == null)
+                    {
+                        placementStatus = "Нет активной камеры — размещение невозможно.";
+                        return;
+                    }
+                    TryPlaceAt(cam, PointerPosition(), out _, out placementStatus);
                     return;
                 }
                 if (cam == null) return;
@@ -341,23 +458,199 @@ namespace RadiationSimulation
             {
                 Vector3 p = dragRay.GetPoint(distance) + new Vector3(dragOffset.x, 0f, dragOffset.z);
                 Transform movementTransform = GetMovementTransform(selectedObject);
+                if (movementTransform == null) return;
+                Vector3 previousPosition = movementTransform.position;
                 movementTransform.position = new Vector3(p.x, height, p.z);
+                Physics.SyncTransforms();
+                // Проверяем уже установленную позицию. Если объект полностью
+                // оказался внутри другого объекта, ComputePenetration может не
+                // вернуть результат для невыпуклого MeshCollider, поэтому
+                // HasExternalOverlap дополнительно сравнивает Bounds.
+                if (HasExternalOverlap(movementTransform))
+                {
+                    movementTransform.position = previousPosition;
+                    Physics.SyncTransforms();
+                }
             }
         }
 
-        private void PlaceObject(Camera cam)
+        /// <summary>
+        /// Размещает выбранную в меню модель в точке экрана. Единственный путь
+        /// создания объектов: его используют и клик по сцене, и тесты.
+        /// Возвращает false, если объект не создан; причина попадает в message,
+        /// а режим размещения остаётся активным, чтобы можно было кликнуть ещё раз.
+        /// </summary>
+        public bool TryPlaceAt(Camera camera, Vector2 screenPosition, out GameObject placed, out string message)
         {
-            Ray ray = cam.ScreenPointToRay(PointerPosition());
-            if (!Physics.Raycast(ray, out RaycastHit hit, 1000f)) return;
-            Vector3 position = hit.point;
-            GameObject prefab = prefabCatalog != null ? prefabCatalog.Get(placementKind) : null;
-            if (prefab == null) return;
-            GameObject go = Instantiate(prefab, position, prefab.transform.rotation);
-            if (placementKind == PlacementKind.Source && go.GetComponentInChildren<RadiationSource>() == null) { Destroy(go); return; }
-            if (placementKind == PlacementKind.Lead && go.GetComponentInChildren<GammaLeadRadiationBarrier>() == null) { Destroy(go); return; }
+            placed = null;
+            message = null;
+            PlacementKind kind = placementKind;
+            if (kind == PlacementKind.None)
+            {
+                message = "Сначала выберите объект в меню «ДОБАВИТЬ ОБЪЕКТ».";
+                return false;
+            }
+            if (camera == null)
+            {
+                message = "Нет активной камеры — размещение невозможно.";
+                return false;
+            }
+            if (!TryResolvePrefab(kind, out GameObject prefab))
+            {
+                message = CatalogProblemMessage(kind);
+                return false;
+            }
+            if (!TryFindPlacementPoint(camera, screenPosition, out Vector3 surfacePoint))
+            {
+                message = "Кликните по полу или другой поверхности, чтобы разместить объект.";
+                return false;
+            }
+
+            GameObject instance;
+            try
+            {
+                instance = Instantiate(prefab, surfacePoint, prefab.transform.rotation);
+            }
+            catch (Exception exception)
+            {
+                // Битая ссылка каталога кидает MissingReferenceException при
+                // обращении к transform. Логируем причину и не роняем Update.
+                Debug.LogError($"Не удалось создать «{LabelOf(kind)}» из каталога префабов: {exception.Message}", this);
+                message = CatalogProblemMessage(kind);
+                return false;
+            }
+            if (instance == null)
+            {
+                message = CatalogProblemMessage(kind);
+                return false;
+            }
+
+            if (kind == PlacementKind.Source && instance.GetComponentInChildren<RadiationSource>() == null)
+            {
+                Destroy(instance);
+                message = $"В модели «{LabelOf(kind)}» нет компонента RadiationSource.";
+                return false;
+            }
+
+            // Ставим модель на поверхность: Instantiate даёт центр префаба,
+            // из-за чего половина объекта уходила под пол.
+            Physics.SyncTransforms();
+            instance.transform.position = RestOnSurface(instance, surfacePoint);
+            Physics.SyncTransforms();
+            if (HasExternalOverlap(instance.transform))
+            {
+                Destroy(instance);
+                message = "Место занято другим объектом — кликните по свободному месту.";
+                return false;
+            }
+
             interactionCollidersReady = false;
             placementKind = PlacementKind.None;
-            Select(go.GetComponent<MonoBehaviour>());
+            placed = instance;
+            Select(FindInspectableComponent(instance));
+            message = $"Размещено: {LabelOf(kind)}.";
+            return true;
+        }
+
+        private bool TryResolvePrefab(PlacementKind kind, out GameObject prefab)
+        {
+            prefab = null;
+            if (prefabCatalog == null)
+                prefabCatalog = Resources.Load<RadiationPrefabCatalog>(RadiationPrefabCatalog.ResourcePath);
+            if (prefabCatalog == null)
+            {
+                ReportCatalogProblems();
+                return false;
+            }
+            return prefabCatalog.TryGet(kind, out prefab);
+        }
+
+        private string CatalogProblemMessage(PlacementKind kind)
+        {
+            ReportCatalogProblems();
+            return catalogProblem != null
+                ? catalogProblem + " Запустите Tools → Radiation → Repair Prefab Catalog."
+                : $"Модель «{LabelOf(kind)}» не назначена в каталоге префабов.";
+        }
+
+        /// <summary>
+        /// Каталог префабов — единственный источник моделей меню размещения.
+        /// Раньше битая ссылка в нём приводила только к молчаливому отказу или
+        /// исключению при клике, поэтому о проблеме сообщаем сразу при старте.
+        /// </summary>
+        private void ReportCatalogProblems()
+        {
+            if (prefabCatalog == null)
+            {
+                catalogProblem = "Каталог префабов не найден: Assets/Resources/RadiationPrefabCatalog.asset.";
+                Debug.LogError(catalogProblem, this);
+                return;
+            }
+            string missing = prefabCatalog.DescribeMissing();
+            if (missing == null)
+            {
+                catalogProblem = null;
+                return;
+            }
+            catalogProblem = "В каталоге префабов нет модели для: " + missing + ".";
+            Debug.LogError(catalogProblem + " Откройте Tools → Radiation → Repair Prefab Catalog.", this);
+        }
+
+        /// <summary>
+        /// Точка поверхности под курсором. Датчики поля дозиметров пропускаются:
+        /// иначе клик по полу внутри поля ставил объект на верх шара.
+        /// </summary>
+        private static bool TryFindPlacementPoint(Camera camera, Vector2 screenPosition, out Vector3 point)
+        {
+            point = Vector3.zero;
+            Ray ray = camera.ScreenPointToRay(screenPosition);
+            RaycastHit[] hits = Physics.RaycastAll(ray, 1000f, ~0, QueryTriggerInteraction.Ignore);
+            if (hits != null && hits.Length > 0)
+            {
+                Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+                foreach (RaycastHit hit in hits)
+                {
+                    if (hit.collider == null) continue;
+                    if (ModelOverlapGuard.IsDosimeterFieldSensor(hit.collider.transform)) continue;
+                    point = hit.point;
+                    return true;
+                }
+            }
+            // В части сценариев пола нет вовсе. Проекция клика на плоскость XZ
+            // сохраняет работоспособность размещения вместо молчаливого отказа.
+            Plane placementPlane = new Plane(Vector3.up, Vector3.zero);
+            if (!placementPlane.Raycast(ray, out float distance)) return false;
+            point = ray.GetPoint(distance);
+            return true;
+        }
+
+        private static Vector3 RestOnSurface(GameObject instance, Vector3 surfacePoint)
+        {
+            float bottom = LowestPoint(instance);
+            if (float.IsNaN(bottom)) return surfacePoint;
+            return surfacePoint + Vector3.up * (surfacePoint.y - bottom);
+        }
+
+        private static float LowestPoint(GameObject root)
+        {
+            float bottom = float.PositiveInfinity;
+            foreach (Collider collider in root.GetComponentsInChildren<Collider>(true))
+                if (collider != null && collider.enabled && !collider.isTrigger)
+                    bottom = Mathf.Min(bottom, collider.bounds.min.y);
+            if (!float.IsPositiveInfinity(bottom)) return bottom;
+            foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+                if (renderer != null) bottom = Mathf.Min(bottom, renderer.bounds.min.y);
+            return float.IsPositiveInfinity(bottom) ? float.NaN : bottom;
+        }
+
+        private static Component FindInspectableComponent(GameObject instance)
+        {
+            if (instance == null) return null;
+            foreach (var behaviour in instance.GetComponents<MonoBehaviour>())
+                if (behaviour is IInspectable inspector && inspector.CanBeSelected) return behaviour;
+            foreach (var behaviour in instance.GetComponentsInChildren<MonoBehaviour>(true))
+                if (behaviour is IInspectable inspector && inspector.CanBeSelected) return behaviour;
+            return instance.GetComponent<MonoBehaviour>();
         }
 
         private static Component PickSelectable(Ray ray)
@@ -514,6 +807,17 @@ namespace RadiationSimulation
 #endif
         }
 
+        private static bool PlacementCancelPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            bool escape = Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame;
+            bool rightClick = Mouse.current != null && Mouse.current.rightButton.wasPressedThisFrame;
+            return escape || rightClick;
+#else
+            return Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1);
+#endif
+        }
+
         private static bool PointerDown()
         {
 #if ENABLE_INPUT_SYSTEM
@@ -533,9 +837,19 @@ namespace RadiationSimulation
 
         private void Select(Component component)
         {
+            if (component == null)
+            {
+                ClearSelection();
+                return;
+            }
             if (selectedObject == component) return;
             selectedObject = component;
             Transform movementTransform = GetMovementTransform(component);
+            if (movementTransform == null)
+            {
+                ClearSelection();
+                return;
+            }
             height = movementTransform.position.y;
             BuildSelectionGroup(component);
             RefreshSelectionMarker();
@@ -621,10 +935,12 @@ namespace RadiationSimulation
         private void RefreshSelectionMarker()
         {
             if (selectedObject == null) return;
+            Transform target = GetMovementTransform(selectedObject);
             ClearMarker();
+            if (target == null) return;
             outlinedSelection = selectedObject as ISelectionAware;
             outlinedSelection?.OnSelectionChanged(true);
-            selectionMarker = SelectionHighlight.Create(GetMovementTransform(selectedObject).gameObject, SelectionColor);
+            selectionMarker = SelectionHighlight.Create(target.gameObject, SelectionColor);
         }
 
         /// <summary>
@@ -765,23 +1081,85 @@ namespace RadiationSimulation
         {
             GUILayout.BeginVertical(cardStyle);
             GUILayout.Label("ДОБАВИТЬ ОБЪЕКТ", sectionStyle);
+            if (catalogProblem != null)
+                GUILayout.Label(catalogProblem + " Tools → Radiation → Repair Prefab Catalog.", mutedStyle);
             GUILayout.Label("Выберите тип и кликните по сцене для размещения.", mutedStyle);
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Глухая преграда", buttonStyle)) BeginPlacement(PlacementKind.OpaqueBarrier);
-            if (GUILayout.Button("Свинец", buttonStyle)) BeginPlacement(PlacementKind.Lead);
-            if (GUILayout.Button("Зеркало", buttonStyle)) BeginPlacement(PlacementKind.Mirror);
-            if (GUILayout.Button("Магнит", buttonStyle)) BeginPlacement(PlacementKind.Magnet);
-            if (GUILayout.Button("Дозиметр", buttonStyle)) BeginPlacement(PlacementKind.Dosimeter);
-            if (GUILayout.Button("Излучатель", buttonStyle)) BeginPlacement(PlacementKind.Source);
-            GUILayout.EndHorizontal();
+            // Кнопки раскладываются по две в ряд: подписи моделей длиннее одной
+            // шестой части панели и в общем ряду обрезались.
+            for (int row = 0; row < MenuKinds.Length; row += PlacementButtonsPerRow)
+            {
+                GUILayout.BeginHorizontal();
+                for (int column = 0; column < PlacementButtonsPerRow; column++)
+                {
+                    int index = row + column;
+                    if (index >= MenuKinds.Length) break;
+                    PlacementKind kind = MenuKinds[index];
+                    if (GUILayout.Button(LabelOf(kind), KindButtonStyle(kind))) BeginPlacement(kind);
+                }
+                GUILayout.EndHorizontal();
+            }
             if (placementKind != PlacementKind.None)
-                GUILayout.Label("Режим размещения активен — кликните по свободному месту.", mutedStyle);
+            {
+                GUILayout.Label($"Режим размещения: {LabelOf(placementKind)}. Кликните по свободному месту (Esc — отмена).", mutedStyle);
+                if (GUILayout.Button("Отмена размещения", buttonStyle)) CancelPlacement();
+            }
+            if (!string.IsNullOrEmpty(placementStatus)) GUILayout.Label(placementStatus, mutedStyle);
             GUILayout.EndVertical();
         }
 
-        public enum PlacementKind { None, OpaqueBarrier, Lead, Mirror, Magnet, Dosimeter, Source }
+        public enum PlacementKind { None, OpaqueBarrier, Lead, Mirror, Magnet, Dosimeter, Source, LeadWall }
+
+        /// <summary>
+        /// Виды размещения в порядке кнопок меню «ДОБАВИТЬ ОБЪЕКТ». Массив общий
+        /// с каталогом префабов, поэтому описание нехватки моделей всегда
+        /// совпадает с составом меню.
+        /// </summary>
+        public static readonly PlacementKind[] MenuKinds =
+        {
+            PlacementKind.OpaqueBarrier,
+            PlacementKind.LeadWall,
+            PlacementKind.Lead,
+            PlacementKind.Mirror,
+            PlacementKind.Magnet,
+            PlacementKind.Dosimeter,
+            PlacementKind.Source
+        };
+
+        private const int PlacementButtonsPerRow = 2;
+
         private PlacementKind placementKind;
-        private void BeginPlacement(PlacementKind kind) => placementKind = kind;
+        private string placementStatus, catalogProblem;
+
+        /// <summary>Подпись вида размещения: одна и та же на кнопке, в подсказке и в статусе.</summary>
+        public static string LabelOf(PlacementKind kind) => kind switch
+        {
+            PlacementKind.OpaqueBarrier => "Бетонная стена",
+            PlacementKind.LeadWall => "Свинцовая стена",
+            PlacementKind.Lead => "Арматура",
+            PlacementKind.Mirror => "Зеркало",
+            PlacementKind.Magnet => "Магнит",
+            PlacementKind.Dosimeter => "Шар",
+            PlacementKind.Source => "Излучатель",
+            _ => "Объект"
+        };
+
+        private GUIStyle KindButtonStyle(PlacementKind kind) => placementKind == kind ? activeButtonStyle : buttonStyle;
+
+        /// <summary>Вид, выбранный для размещения; <see cref="PlacementKind.None"/> — режим выключен.</summary>
+        public PlacementKind ActivePlacementKind => placementKind;
+
+        /// <summary>Включает режим размещения выбранного вида (кнопки меню и тесты).</summary>
+        public void BeginPlacement(PlacementKind kind)
+        {
+            placementKind = kind;
+            placementStatus = null;
+        }
+
+        public void CancelPlacement()
+        {
+            placementKind = PlacementKind.None;
+            placementStatus = null;
+        }
 
         private void DrawDosimeterFieldMenu()
         {
@@ -800,15 +1178,16 @@ namespace RadiationSimulation
             string activeScene = SceneManager.GetActiveScene().name;
             GUILayout.BeginVertical(cardStyle);
             GUILayout.Label("СЦЕНАРИИ", sectionStyle);
+            string[] names = { "Сцена 1", "Сцена 2", "Сцена 3" };
             for (int row = 0; row < 2; row++)
             {
                 GUILayout.BeginHorizontal();
                 for (int col = 0; col < 2; col++)
                 {
                     int i = row * 2 + col;
+                    if (i >= names.Length) break;
                     GUIStyle style = IsScenarioScene(activeScene, i) ? activeButtonStyle : buttonStyle;
-                    string[] names = { "Бетон и затухание", "Коробка: зеркало + магнит", "Вторичная эмиссия" };
-                    if (GUILayout.Button(i == 0 ? "Базовая сцена" : names[i - 1], style))
+                    if (GUILayout.Button(names[i], style))
                     {
                         LoadScenarioScene(i);
                     }
@@ -821,27 +1200,15 @@ namespace RadiationSimulation
         private static bool IsScenarioScene(string sceneName, int index) => index switch
         {
             0 => sceneName == "1",
-            1 => sceneName == "Scenario_ConcreteAttenuation",
-            2 => sceneName == "Scenario_MirrorMagnet",
-            3 => sceneName == "demio",
+            1 => sceneName == "2",
+            2 => sceneName == "3",
             _ => false
         };
 
         private static void LoadScenarioScene(int index)
         {
-            string[] sceneNames =
-            {
-                "1",
-                "Scenario_ConcreteAttenuation",
-                "Scenario_MirrorMagnet",
-                "demio"
-            };
-
-            if (index < 0 || index >= sceneNames.Length)
-            {
-                return;
-            }
-
+            string[] sceneNames = { "1", "2", "3" };
+            if (index < 0 || index >= sceneNames.Length) return;
             SceneManager.LoadScene(sceneNames[index]);
         }
 
@@ -931,9 +1298,14 @@ namespace RadiationSimulation
             // модели с малым масштабом модель уезжала из вида.
             if (!Mathf.Approximately(newHeight, height))
             {
-                height = newHeight;
+                // Высота — тоже перемещение, поэтому модель не должна уйти внутрь
+                // другой модели. Скольжение по X/Z здесь выключено: ползунок
+                // двигает объект только по вертикали, боковой сдвиг был бы
+                // неожиданным. height берём из фактической позиции, иначе
+                // ползунок показывал бы высоту, которую модель не заняла.
                 Vector3 p = target.position;
-                target.position = new Vector3(p.x, height, p.z);
+                ModelOverlapGuard.TryMove(target.gameObject, new Vector3(p.x, newHeight, p.z), false, out Vector3 applied);
+                height = applied.y;
                 RefreshSelectionMarker();
             }
 

@@ -283,18 +283,47 @@ namespace RadiationSimulation
                 IRadiationVolume volume = RadiationColliderCache.Get(collider).Volume;
                 if (volume == null || (volume is Behaviour behaviour && !behaviour.isActiveAndEnabled)) continue;
 
-                // Лучи изнутри коллайдера не видят выходную грань, поэтому
-                // пускаем их снаружи с обоих концов и обрезаем по отрезку шага.
-                float padding = collider.bounds.size.magnitude + distance + 1f;
-                float castLength = 2f * padding + distance;
-                if (!collider.Raycast(new Ray(start - direction * padding, direction), out RaycastHit entryHit, castLength)
-                    || !collider.Raycast(new Ray(end + direction * padding, -direction), out RaycastHit exitHit, castLength))
+                // Сферы (дозиметры поля) — самый массовый случай: хорда считается
+                // аналитически, без двух физических рейкастов на каждую частицу
+                // на каждом подшаге. Это снимает основную нагрузку, когда тысячи
+                // частиц пролетают сквозь поле дозиметров.
+                float entry, exit;
+                bool isUniformSphere = false;
+                if (collider is SphereCollider)
                 {
-                    continue;
+                    // Формула ниже точна только для сферы с равномерным масштабом.
+                    // Неравномерно сжатая сфера — эллипсоид, для неё остаётся рейкаст.
+                    Vector3 extents = collider.bounds.extents;
+                    isUniformSphere = Mathf.Approximately(extents.x, extents.y) && Mathf.Approximately(extents.y, extents.z);
                 }
-                float entry = Mathf.Clamp(entryHit.distance - padding, 0f, distance);
-                float unclippedExit = distance + padding - exitHit.distance;
-                float exit = Mathf.Clamp(unclippedExit, 0f, distance);
+                if (isUniformSphere)
+                {
+                    Vector3 center = collider.bounds.center;
+                    float radius = collider.bounds.extents.x;
+                    Vector3 toCenter = start - center;
+                    float b = Vector3.Dot(toCenter, direction);
+                    float c = Vector3.Dot(toCenter, toCenter) - radius * radius;
+                    float discriminant = b * b - c;
+                    if (discriminant < 0f) continue;
+                    float root = Mathf.Sqrt(discriminant);
+                    entry = Mathf.Clamp(-b - root, 0f, distance);
+                    exit = Mathf.Clamp(-b + root, 0f, distance);
+                }
+                else
+                {
+                    // Лучи изнутри коллайдера не видят выходную грань, поэтому
+                    // пускаем их снаружи с обоих концов и обрезаем по отрезку шага.
+                    float padding = collider.bounds.size.magnitude + distance + 1f;
+                    float castLength = 2f * padding + distance;
+                    if (!collider.Raycast(new Ray(start - direction * padding, direction), out RaycastHit entryHit, castLength)
+                        || !collider.Raycast(new Ray(end + direction * padding, -direction), out RaycastHit exitHit, castLength))
+                    {
+                        continue;
+                    }
+                    entry = Mathf.Clamp(entryHit.distance - padding, 0f, distance);
+                    float unclippedExit = distance + padding - exitHit.distance;
+                    exit = Mathf.Clamp(unclippedExit, 0f, distance);
+                }
                 float path = exit - entry;
                 if (path <= 1e-6f) continue;
 
