@@ -21,6 +21,9 @@ namespace RadiationSimulation
             return Mathf.Clamp(speedMultiplier, .01f, 1f);
         }
 
+        private void OnEnable() => RadiationVolumeRegistry.Register(this);
+        private void OnDisable() => RadiationVolumeRegistry.Unregister(this);
+
         public string InspectorTitle => "Замедлитель";
         public string InspectorSummary => $"Скорость × {speedMultiplier:0.00}";
         public int InspectorOrder => 6;

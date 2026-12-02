@@ -36,10 +36,6 @@ namespace RadiationSimulation
         private static int lastStepSubsteps;
         private static int activeEmitters;
         private static readonly ProfilerMarker StepMarker = new("Radiation.FixedStep");
-#if DEVELOPMENT_BUILD || UNITY_EDITOR
-        internal static bool MeasureAllocations;
-        internal static long StepAllocatedBytes { get; private set; }
-#endif
 
         /// <summary>Телеметрия для UI через интерфейс.</summary>
         public static IRadiationTelemetry Telemetry => EnsureInstance();
@@ -109,7 +105,7 @@ namespace RadiationSimulation
 
         private void FixedUpdate() => Step(Time.fixedDeltaTime);
 
-        /// <summary>Один физический шаг всех частиц. Публичный для тестов и пошаговой отладки.</summary>
+        /// <summary>Один физический шаг всех частиц. Публичный для пошаговой отладки.</summary>
         public static void Step(float deltaTime)
         {
             if (Active.Count == 0 || deltaTime <= 0f)
@@ -120,12 +116,9 @@ namespace RadiationSimulation
             }
 
             using var scope = StepMarker.Auto();
-#if DEVELOPMENT_BUILD || UNITY_EDITOR
-            long startBytes = MeasureAllocations ? GC.GetAllocatedBytesForCurrentThread() : 0;
-#endif
             StepWatch.Restart();
-            // Стены могли сдвинуть мышью в Update: одна синхронизация на шаг,
-            // а не по одной на каждую частицу.
+            // Walls may have moved in Update: synchronize once per step,
+            // rather than once per particle.
             Physics.SyncTransforms();
             int substeps = 0;
             // Обход с конца: удаление частицы переставляет на её место последнюю,
@@ -147,9 +140,6 @@ namespace RadiationSimulation
             StepWatch.Stop();
             lastStepMilliseconds = (float)StepWatch.Elapsed.TotalMilliseconds;
             lastStepSubsteps = substeps;
-#if DEVELOPMENT_BUILD || UNITY_EDITOR
-            if (MeasureAllocations) StepAllocatedBytes += GC.GetAllocatedBytesForCurrentThread() - startBytes;
-#endif
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace RadiationSimulation
@@ -48,6 +49,35 @@ namespace RadiationSimulation
 
         /// <summary>Множитель скорости относительно скорости источника; 1 — объём скорость не трогает.</summary>
         float GetSpeedMultiplier(RadiationParticle particle);
+    }
+
+    /// <summary>
+    ///     Точное число активных компонентов, реализующих <see cref="IRadiationVolume" />.
+    ///     Позволяет ядру частиц пропускать дорогой <c>OverlapCapsule</c> на каждом
+    ///     подшаге, когда в сцене нет ни одного объёмного коллайдера (дозиметра,
+    ///     замедлителя, критического объекта). Компоненты регистрируются в
+    ///     <c>OnEnable/OnDisable</c>, поэтому счётчик точен и не зависит от того,
+    ///     лежит ли коллайдер на самом компоненте или на дочернем узле.
+    /// </summary>
+    public static class RadiationVolumeRegistry
+    {
+        private static readonly HashSet<IRadiationVolume> Volumes = new();
+
+        public static int ActiveCount => Volumes.Count;
+        public static bool HasVolumes => Volumes.Count > 0;
+
+        public static void Register(IRadiationVolume volume)
+        {
+            if (volume != null) Volumes.Add(volume);
+        }
+
+        public static void Unregister(IRadiationVolume volume)
+        {
+            if (volume != null) Volumes.Remove(volume);
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void Reset() => Volumes.Clear();
     }
 
     /// <summary>Геометрические запросы без аллокаций, общие для преград и ядра.</summary>

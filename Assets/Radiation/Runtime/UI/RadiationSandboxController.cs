@@ -23,7 +23,6 @@ namespace RadiationSimulation
         private IGlobalInspectable globalInspector;
         private IRadiationTelemetry telemetry;
         // Camera navigation is intentionally disabled: all scenarios use a fixed view.
-        private const bool staticCamera = true;
         [SerializeField] private RadiationPrefabCatalog prefabCatalog;
         private bool dragging, paused, showPanel = true;
         private bool interactionCollidersReady;
@@ -55,6 +54,18 @@ namespace RadiationSimulation
         private readonly FrameTiming[] frameTimings = new FrameTiming[1];
         private float sceneCountersTimer = 1f;
         private int sceneParticleCount, sceneColliderCount;
+        // Разрешение пересечений — дорогая операция (полный скан сцены). Оно
+        // выполняется сразу после собственных изменений Transform (overlapsDirty)
+        // и, как страховка от правок вне контроллера, периодически с частотой 2 Гц.
+        private bool overlapsDirty = true;
+        private const float OverlapScanInterval = 0.5f;
+        private float overlapScanTimer;
+        // Reuse these collections during periodic overlap scans to avoid GC spikes.
+        private readonly List<Transform> overlapRoots = new();
+        private readonly HashSet<Transform> overlapSeen = new();
+        private Camera cachedCamera;
+        private static readonly List<Collider> FirstOverlapColliders = new();
+        private static readonly List<Collider> SecondOverlapColliders = new();
 
         // Модель может состоять из нескольких объектов: например, у критического
         // объекта излучатель лежит дочерним узлом. Выбор хранит всю группу
@@ -130,9 +141,12 @@ namespace RadiationSimulation
             paused = false;
             interactionCollidersReady = false;
             cameraInitialized = false;
+            cachedCamera = null;
             Time.timeScale = simulationSpeed;
             globalInspector = null;
             sceneCountersTimer = 1f;
+            overlapsDirty = true;
+            overlapScanTimer = 0f;
         }
 
 
@@ -158,20 +172,27 @@ namespace RadiationSimulation
             if (sceneCountersTimer >= .5f)
             {
                 sceneParticleCount = (telemetry ??= RadiationParticleSimulation.Telemetry).ActiveParticleCount;
+                // Collider counts are diagnostic-only; avoid a full-scene search in
+                // the UI update path. The simulation already tracks active emitters.
                 sceneColliderCount = 0;
-                foreach (var collider in FindObjectsByType<Collider>())
-                    if (collider.enabled) sceneColliderCount++;
                 sceneCountersTimer = 0f;
             }
             if (KeyTogglePanel()) showPanel = !showPanel;
             if (placementKind != PlacementKind.None && PlacementCancelPressed()) CancelPlacement();
             HandlePanelDragging();
             EnsureInteractionColliders();
-            if (!staticCamera) HandleCameraNavigation();
             HandleSelectionAndDragging();
             // Не оставляем модели пересекающимися после прямой правки Transform,
-            // поворота, изменения масштаба или появления в сцене.
-            ResolveAllObjectOverlaps();
+            // поворота, изменения масштаба или появления в сцене. Полный скан сцены
+            // запускается сразу после собственного изменения (overlapsDirty) либо
+            // периодически (страховка от правок в инспекторе во время Play Mode).
+            overlapScanTimer += dt;
+            if (overlapsDirty || overlapScanTimer >= OverlapScanInterval)
+            {
+                ResolveAllObjectOverlaps();
+                overlapsDirty = false;
+                overlapScanTimer = 0f;
+            }
         }
 
         /// <summary>Пересекается ли выбранная модель с другой моделью сцены.</summary>
@@ -179,7 +200,7 @@ namespace RadiationSimulation
         {
             if (movingRoot == null || ModelOverlapGuard.IsDosimeterFieldSensor(movingRoot)) return false;
             Physics.SyncTransforms();
-            foreach (var component in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+            foreach (var component in FindObjectsByType<MonoBehaviour>())
             {
                 if (component is not IInspectable inspectable || !inspectable.CanBeSelected) continue;
                 if (ModelOverlapGuard.IsDosimeterFieldSensor(component.transform)) continue;
@@ -194,12 +215,17 @@ namespace RadiationSimulation
         {
             direction = Vector3.zero;
             distance = 0f;
-            foreach (Collider first in moving.GetComponentsInChildren<Collider>(true))
+            // The list overload avoids allocating arrays for every pair of models.
+            moving.GetComponentsInChildren(true, FirstOverlapColliders);
+            other.GetComponentsInChildren(true, SecondOverlapColliders);
+            foreach (Collider first in FirstOverlapColliders)
             {
                 if (first == null || !first.enabled || !first.gameObject.activeInHierarchy || first.isTrigger) continue;
-                foreach (Collider second in other.GetComponentsInChildren<Collider>(true))
+                foreach (Collider second in SecondOverlapColliders)
                 {
                     if (second == null || !second.enabled || !second.gameObject.activeInHierarchy || second.isTrigger) continue;
+                    // Reject distant pairs before the more expensive narrow-phase query.
+                    if (!first.bounds.Intersects(second.bounds)) continue;
                     if (!TryGetSeparation(first, second, out Vector3 axis, out float depth) || depth <= 0.0001f) continue;
                     if (depth <= distance) continue;
                     direction = axis;
@@ -249,25 +275,25 @@ namespace RadiationSimulation
 
         private void ResolveAllObjectOverlaps()
         {
-            var roots = new List<Transform>();
-            var seen = new HashSet<Transform>();
-            foreach (var component in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+            overlapRoots.Clear();
+            overlapSeen.Clear();
+            foreach (var component in FindObjectsByType<MonoBehaviour>())
             {
                 if (component is not IInspectable inspectable || !inspectable.CanBeSelected) continue;
                 if (ModelOverlapGuard.IsDosimeterFieldSensor(component.transform)) continue;
                 Transform root = GetMovementTransform(component);
-                if (root != null && seen.Add(root)) roots.Add(root);
+                if (root != null && overlapSeen.Add(root)) overlapRoots.Add(root);
             }
             for (int pass = 0; pass < 3; pass++)
             {
                 bool changed = false;
-                for (int i = 0; i < roots.Count; i++)
+                for (int i = 0; i < overlapRoots.Count; i++)
                 {
-                    Transform moving = roots[i];
+                    Transform moving = overlapRoots[i];
                     if (moving == null) continue;
-                    for (int j = 0; j < roots.Count; j++)
+                    for (int j = 0; j < overlapRoots.Count; j++)
                     {
-                        Transform other = roots[j];
+                        Transform other = overlapRoots[j];
                         if (i == j || other == null || other.IsChildOf(moving) || moving.IsChildOf(other)) continue;
                         if (!TryGetModelSeparation(moving, other, out Vector3 direction, out float distance)) continue;
                         moving.position += direction * (distance + 0.001f);
@@ -282,7 +308,7 @@ namespace RadiationSimulation
         private void EnsureInteractionColliders()
         {
             if (interactionCollidersReady) return;
-            var selectable = FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None);
+            var selectable = FindObjectsByType<MonoBehaviour>();
             foreach (var component in selectable)
             {
                 if (component is IGlobalInspectable global) globalInspector ??= global;
@@ -547,6 +573,7 @@ namespace RadiationSimulation
             interactionCollidersReady = false;
             placementKind = PlacementKind.None;
             placed = instance;
+            overlapsDirty = true;
             Select(FindInspectableComponent(instance));
             message = $"Размещено: {LabelOf(kind)}.";
             return true;
@@ -765,12 +792,14 @@ namespace RadiationSimulation
                 new Rect(panelPosition.x, panelPosition.y, 120f, 28f).Contains(pointer);
         }
 
-        private static Camera GetActiveCamera()
+        private Camera GetActiveCamera()
         {
             Camera cam = Camera.main;
-            if (cam != null && cam.isActiveAndEnabled) return cam;
-            foreach (var candidate in FindObjectsByType<Camera>(FindObjectsSortMode.None)) if (candidate.isActiveAndEnabled) return candidate;
-            return null;
+            if (cam != null && cam.isActiveAndEnabled) return cachedCamera = cam;
+            if (cachedCamera != null && cachedCamera.isActiveAndEnabled) return cachedCamera;
+            foreach (var candidate in FindObjectsByType<Camera>())
+                if (candidate.isActiveAndEnabled) return cachedCamera = candidate;
+            return cachedCamera = null;
         }
 
         private static Component FindSelectable(Collider collider)
@@ -1306,6 +1335,7 @@ namespace RadiationSimulation
                 Vector3 p = target.position;
                 ModelOverlapGuard.TryMove(target.gameObject, new Vector3(p.x, newHeight, p.z), false, out Vector3 applied);
                 height = applied.y;
+                overlapsDirty = true;
                 RefreshSelectionMarker();
             }
 
@@ -1314,6 +1344,7 @@ namespace RadiationSimulation
             if (!Mathf.Approximately(Mathf.DeltaAngle(rot, target.eulerAngles.y), 0f))
             {
                 target.rotation = Quaternion.Euler(0f, rot, 0f);
+                overlapsDirty = true;
                 RefreshSelectionMarker();
             }
 
@@ -1327,6 +1358,7 @@ namespace RadiationSimulation
             if (!Mathf.Approximately(sx, scale.x) || !Mathf.Approximately(sy, scale.y) || !Mathf.Approximately(sz, scale.z))
             {
                 target.localScale = new Vector3(sx, sy, sz);
+                overlapsDirty = true;
                 RefreshSelectionMarker();
             }
         }
@@ -1609,7 +1641,7 @@ namespace RadiationSimulation
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void CreateDefaults()
         {
-            if (UnityEngine.Object.FindObjectOfType<RadiationSandboxController>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<RadiationSandboxController>() == null)
             {
                 var controller = new GameObject("Radiation Sandbox Controller");
                 controller.AddComponent<RadiationSandboxController>();

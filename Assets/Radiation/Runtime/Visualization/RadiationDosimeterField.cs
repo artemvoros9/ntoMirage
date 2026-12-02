@@ -47,6 +47,7 @@ namespace RadiationSimulation
         private readonly List<Vector4[]> cachedColors = new();
         private readonly List<Vector4[]> cachedEmissions = new();
         private readonly List<int> cachedBatchCounts = new();
+        private readonly List<MaterialPropertyBlock> cachedBatchProperties = new();
         private GameObject builtPrefab;
         private bool forceRecreate;
         private RadiationDosimeter selectedDosimeter;
@@ -247,6 +248,7 @@ namespace RadiationSimulation
             cachedColors.Clear();
             cachedEmissions.Clear();
             cachedBatchCounts.Clear();
+            cachedBatchProperties.Clear();
             instancedVisualsDirty = true;
             if (instanceMaterial != null)
             {
@@ -440,7 +442,7 @@ namespace RadiationSimulation
             if (!instancedVisualsDirty && cachedBatchCounts.Count > 0)
             {
                 for (int batch = 0; batch < cachedBatchCounts.Count; batch++)
-                    DrawInstanceBatch(cachedBatchCounts[batch], cachedMatrices[batch], cachedColors[batch], cachedEmissions[batch]);
+                    DrawInstanceBatch(cachedBatchCounts[batch], cachedMatrices[batch], cachedColors[batch], cachedEmissions[batch], cachedBatchProperties[batch]);
                 return;
             }
             cachedBatchCounts.Clear();
@@ -483,15 +485,11 @@ namespace RadiationSimulation
                 }
             }
             if (count != 0) cachedBatchCounts.Add(count);
-            else if (batchIndex < cachedMatrices.Count)
-            {
-                cachedMatrices.RemoveAt(batchIndex);
-                cachedColors.RemoveAt(batchIndex);
-                cachedEmissions.RemoveAt(batchIndex);
-            }
+            // Keep the spare batch for reuse: exact multiples previously allocated
+            // and discarded three arrays on every color refresh.
             instancedVisualsDirty = false;
             for (int batch = 0; batch < cachedBatchCounts.Count; batch++)
-                DrawInstanceBatch(cachedBatchCounts[batch], cachedMatrices[batch], cachedColors[batch], cachedEmissions[batch]);
+                DrawInstanceBatch(cachedBatchCounts[batch], cachedMatrices[batch], cachedColors[batch], cachedEmissions[batch], cachedBatchProperties[batch], true);
         }
 
         private void EnsureBatch(int index)
@@ -501,18 +499,23 @@ namespace RadiationSimulation
                 cachedMatrices.Add(new Matrix4x4[BatchSize]);
                 cachedColors.Add(new Vector4[BatchSize]);
                 cachedEmissions.Add(new Vector4[BatchSize]);
+                cachedBatchProperties.Add(new MaterialPropertyBlock());
             }
         }
 
-        private void DrawInstanceBatch(int count, Matrix4x4[] matrices, Vector4[] colors, Vector4[] emissions)
+        private void DrawInstanceBatch(int count, Matrix4x4[] matrices, Vector4[] colors, Vector4[] emissions,
+            MaterialPropertyBlock properties, bool refresh = false)
         {
-            if (instancePropertyBlock == null) instancePropertyBlock = new MaterialPropertyBlock();
-            instancePropertyBlock.Clear();
-            instancePropertyBlock.SetVectorArray(ColorId, colors);
-            instancePropertyBlock.SetVectorArray(BaseColorId, colors);
-            instancePropertyBlock.SetVectorArray(EmissionColorId, emissions);
-            Graphics.DrawMeshInstanced(instanceMesh, 0, instanceMaterial, matrices, count, instancePropertyBlock,
-                ShadowCastingMode.Off, false, gameObject.layer, null, LightProbeUsage.Off, null);
+            // Property blocks persist between frames. Upload arrays only when
+            // colors change, not on every frame-local draw submission.
+            if (refresh)
+            {
+                properties.SetVectorArray(ColorId, colors);
+                properties.SetVectorArray(BaseColorId, colors);
+                properties.SetVectorArray(EmissionColorId, emissions);
+            }
+            Graphics.DrawMeshInstanced(instanceMesh, 0, instanceMaterial, matrices, count, properties,
+                ShadowCastingMode.Off, false, gameObject.layer, null, LightProbeUsage.Off);
         }
         public void ResetDose()
         {

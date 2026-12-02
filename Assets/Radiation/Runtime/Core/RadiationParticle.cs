@@ -272,6 +272,9 @@ namespace RadiationSimulation
         private void ApplyVolumesAlongSegment(Vector3 start, Vector3 end, float distance, float startDistance)
         {
             if (distance <= 1e-6f) return;
+            // Без единого объёма в сцене запрос гарантированно пуст: пропускаем
+            // дорогой OverlapCapsule на каждом подшаге, сохраняя поведение.
+            if (!RadiationVolumeRegistry.HasVolumes) return;
             int colliderCount = Physics.OverlapCapsuleNonAlloc(start, end, source.ParticleRadius,
                 VolumeBuffer, source.CollisionMask, QueryTriggerInteraction.Collide);
             Vector3 direction = (end - start) / distance;
@@ -288,18 +291,19 @@ namespace RadiationSimulation
                 // на каждом подшаге. Это снимает основную нагрузку, когда тысячи
                 // частиц пролетают сквозь поле дозиметров.
                 float entry, exit;
+                Bounds volumeBounds = collider.bounds;
                 bool isUniformSphere = false;
                 if (collider is SphereCollider)
                 {
                     // Формула ниже точна только для сферы с равномерным масштабом.
                     // Неравномерно сжатая сфера — эллипсоид, для неё остаётся рейкаст.
-                    Vector3 extents = collider.bounds.extents;
+                    Vector3 extents = volumeBounds.extents;
                     isUniformSphere = Mathf.Approximately(extents.x, extents.y) && Mathf.Approximately(extents.y, extents.z);
                 }
                 if (isUniformSphere)
                 {
-                    Vector3 center = collider.bounds.center;
-                    float radius = collider.bounds.extents.x;
+                    Vector3 center = volumeBounds.center;
+                    float radius = volumeBounds.extents.x;
                     Vector3 toCenter = start - center;
                     float b = Vector3.Dot(toCenter, direction);
                     float c = Vector3.Dot(toCenter, toCenter) - radius * radius;
@@ -313,7 +317,7 @@ namespace RadiationSimulation
                 {
                     // Лучи изнутри коллайдера не видят выходную грань, поэтому
                     // пускаем их снаружи с обоих концов и обрезаем по отрезку шага.
-                    float padding = collider.bounds.size.magnitude + distance + 1f;
+                    float padding = volumeBounds.size.magnitude + distance + 1f;
                     float castLength = 2f * padding + distance;
                     if (!collider.Raycast(new Ray(start - direction * padding, direction), out RaycastHit entryHit, castLength)
                         || !collider.Raycast(new Ray(end + direction * padding, -direction), out RaycastHit exitHit, castLength))

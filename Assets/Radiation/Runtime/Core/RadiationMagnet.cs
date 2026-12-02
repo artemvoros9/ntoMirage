@@ -66,6 +66,11 @@ namespace RadiationSimulation
         public static Vector3 EvaluateAngularVelocity(Vector3 position, Vector3 velocity, RadiationParticle particle)
         {
             if (particle == null) return Vector3.zero;
+            // Гамма-кванты нейтральны (q/m = 0), а без активных магнитов поле
+            // равно нулю: выходим сразу, не обходя магниты впустую.
+            float chargeToMass = particle.ChargeToMass;
+            if (chargeToMass == 0f || ActiveMagnets.Count == 0) return Vector3.zero;
+
             Vector3 result = Vector3.zero;
             for (int i = ActiveMagnets.Count - 1; i >= 0; i--)
             {
@@ -76,13 +81,22 @@ namespace RadiationSimulation
                     continue;
                 }
                 if (m.strength <= 0f) continue;
-                float d = Vector3.Distance(position, m.transform.position);
-                if (!m.affectParticlesOutsideRadius && d >= m.radius) continue;
+                Transform magnetTransform = m.transform;
+                Vector3 delta = position - magnetTransform.position;
+                float radius = m.radius;
                 float field = m.strength;
                 if (!m.affectParticlesOutsideRadius)
-                    field *= Mathf.Pow(Mathf.Clamp01(1f - d / m.radius), m.falloff);
+                {
+                    // Сравнение квадратов расстояний без извлечения корня: частицы
+                    // вне радиуса (самый частый случай) отбрасываются дешёвой
+                    // операцией, Mathf.Sqrt вызывается только внутри радиуса.
+                    float distSq = delta.sqrMagnitude;
+                    float radiusSq = radius * radius;
+                    if (distSq >= radiusSq) continue;
+                    field *= Mathf.Pow(Mathf.Clamp01(1f - Mathf.Sqrt(distSq) / radius), m.falloff);
+                }
                 float sign = m.polarity == RadiationMagnetPolarity.Attract ? 1f : -1f;
-                Vector3 omega = particle.ChargeToMass * sign * field * m.transform.up;
+                Vector3 omega = chargeToMass * sign * field * magnetTransform.up;
                 // Limit excessive curvature without ever adding velocity along the field.
                 if (m.maxAcceleration > 0f && velocity.sqrMagnitude > 1e-12f)
                     omega = Vector3.ClampMagnitude(omega, m.maxAcceleration / velocity.magnitude);

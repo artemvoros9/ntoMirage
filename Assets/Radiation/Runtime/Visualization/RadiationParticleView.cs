@@ -8,15 +8,32 @@ namespace RadiationSimulation
     [DefaultExecutionOrder(100)]
     public sealed class RadiationParticleView : MonoBehaviour
     {
+        // Must match ParticleInstanced.shader and its platform instancing limit.
         private const int BatchSize = 128;
         private static readonly int ColorId = Shader.PropertyToID("_ParticleColor");
         private readonly Dictionary<RadiationParticle, Mesh> prefabMeshes = new();
+        // Mesh bounds are immutable for a shared mesh. Cache the largest dimension
+        // once instead of reading bounds and calculating it for every particle.
+        private readonly Dictionary<Mesh, MeshMetrics> meshMetrics = new();
         private readonly Dictionary<(Mesh mesh, int layer), Batch> batches = new();
+
+        private readonly struct MeshMetrics
+        {
+            public readonly Vector3 Center;
+            public readonly float Diameter;
+            public MeshMetrics(Bounds bounds)
+            {
+                Center = bounds.center;
+                Diameter = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
+            }
+        }
         private RadiationParticleModels particleModels;
         private readonly Dictionary<RadiationParticle, TrailRenderer> gammaTrails = new();
         private Material material;
-        private Material trailMaterial;
+        private readonly Stack<TrailRenderer> trailPool = new();
+        private const int MaxPooledTrails = 512;
         private static RadiationParticleView instance;
+        private bool supportsInstancing;
 
         private sealed class Batch
         {
@@ -44,6 +61,9 @@ namespace RadiationSimulation
             instance = this;
             DontDestroyOnLoad(gameObject);
             RadiationSimulationEvents.ParticleDespawned += OnParticleDespawned;
+            // Нативная проверка поддержки инстансинга постоянна в рамках сессии:
+            // кэшируем её, чтобы не вызывать SystemInfo на каждую частицу каждый кадр.
+            supportsInstancing = SystemInfo.supportsInstancing;
             particleModels = Resources.Load<RadiationParticleModels>("ParticleModels");
             Shader shader = Resources.Load<Shader>("ParticleInstanced");
             if (shader != null) material = new Material(shader) { enableInstancing = true };
@@ -55,7 +75,10 @@ namespace RadiationSimulation
             RadiationSimulationEvents.ParticleDespawned -= OnParticleDespawned;
             foreach (TrailRenderer trail in gammaTrails.Values)
                 if (trail != null) Destroy(trail.gameObject);
+            foreach (TrailRenderer trail in trailPool)
+                if (trail != null) Destroy(trail.gameObject);
             gammaTrails.Clear();
+            trailPool.Clear();
             if (instance == this) instance = null;
             if (material != null) Destroy(material);
         }
@@ -63,8 +86,35 @@ namespace RadiationSimulation
         private void OnParticleDespawned(RadiationParticle particle)
         {
             if (particle == null || !gammaTrails.TryGetValue(particle, out TrailRenderer trail)) return;
-            if (trail != null) Destroy(trail.gameObject);
             gammaTrails.Remove(particle);
+            if (trail == null) return;
+            trail.Clear();
+            trail.gameObject.SetActive(false);
+            if (trailPool.Count < MaxPooledTrails) trailPool.Push(trail);
+            else Destroy(trail.gameObject);
+        }
+
+        private TrailRenderer AcquireGammaTrail(RadiationSource source)
+        {
+            TrailRenderer trail;
+            if (trailPool.Count > 0)
+            {
+                trail = trailPool.Pop();
+                trail.gameObject.SetActive(true);
+            }
+            else
+            {
+                var trailObject = new GameObject("Gamma Trail");
+                trail = trailObject.AddComponent<TrailRenderer>();
+            }
+            trail.time = 0.35f;
+            trail.minVertexDistance = 0.01f;
+            trail.widthMultiplier = Mathf.Max(source.MinParticleSize, 0.0125f);
+            trail.material = material;
+            trail.startColor = new Color(1f, .92f, .18f, 0.9f);
+            trail.endColor = new Color(1f, .65f, .05f, 0f);
+            trail.Clear();
+            return trail;
         }
 
         private void LateUpdate()
@@ -80,14 +130,7 @@ namespace RadiationSimulation
                 {
                     if (!gammaTrails.TryGetValue(particle, out TrailRenderer trail))
                     {
-                        var trailObject = new GameObject("Gamma Trail");
-                        trail = trailObject.AddComponent<TrailRenderer>();
-                        trail.time = 0.35f;
-                        trail.minVertexDistance = 0.01f;
-                        trail.widthMultiplier = Mathf.Max(source.MinParticleSize, 0.0125f);
-                        trail.material = material;
-                        trail.startColor = new Color(1f, .92f, .18f, 0.9f);
-                        trail.endColor = new Color(1f, .65f, .05f, 0f);
+                        trail = AcquireGammaTrail(source);
                         gammaTrails.Add(particle, trail);
                     }
                     trail.transform.position = particle.Position;
@@ -112,11 +155,16 @@ namespace RadiationSimulation
                 float size = Mathf.Lerp(source.MinParticleSize, source.MaxParticleSize, alpha);
                 // Keep the model's original appearance; only intensity controls opacity.
                 Color color = new Color(.178257f, .906332f, .087915f, alpha);
-                Bounds bounds = mesh.bounds;
-                float diameter = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
-                float scale = size / Mathf.Max(.0001f, diameter);
-                Matrix4x4 matrix = Matrix4x4.TRS(particle.Position - bounds.center * scale, Quaternion.identity, Vector3.one * scale);
-                if (!SystemInfo.supportsInstancing)
+                // Mesh bounds are immutable at runtime; avoid a bounds lookup and
+                // three max operations for every visible particle every frame.
+                if (!meshMetrics.TryGetValue(mesh, out MeshMetrics metrics))
+                {
+                    metrics = new MeshMetrics(mesh.bounds);
+                    meshMetrics.Add(mesh, metrics);
+                }
+                float scale = size / Mathf.Max(.0001f, metrics.Diameter);
+                Matrix4x4 matrix = Matrix4x4.TRS(particle.Position - metrics.Center * scale, Quaternion.identity, Vector3.one * scale);
+                if (!supportsInstancing)
                 {
                     batch.Properties.SetColor(ColorId, color);
                     Graphics.DrawMesh(mesh, matrix, material, key.layer, null, 0, batch.Properties,

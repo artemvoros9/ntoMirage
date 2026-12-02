@@ -124,6 +124,9 @@ namespace RadiationSimulation
 
         public float GetSpeedMultiplier(RadiationParticle particle) => 1f;
 
+        private void OnEnable() => RadiationVolumeRegistry.Register(this);
+        private void OnDisable() => RadiationVolumeRegistry.Unregister(this);
+
         private void Activate(RadiationSource emitter)
         {
             if (activatedSource == null)

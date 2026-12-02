@@ -37,6 +37,11 @@ namespace RadiationSimulation
         public void ProcessVolume(RadiationParticle particle, float pathLength) => RegisterIntersection(particle, pathLength);
         public float GetSpeedMultiplier(RadiationParticle particle) => 1f;
 
+        // Регистрация в реестре объёмов: пока объёмов нет, ядро не тратит
+        // OverlapCapsule на каждом подшаге каждой частицы.
+        private void OnEnable() => RadiationVolumeRegistry.Register(this);
+        private void OnDisable() => RadiationVolumeRegistry.Unregister(this);
+
         public string InspectorTitle => "Дозиметр";
         public string InspectorSummary => $"Доза {dose:0.00} / {doseToRed:0.00}";
         public int InspectorOrder => 2;
