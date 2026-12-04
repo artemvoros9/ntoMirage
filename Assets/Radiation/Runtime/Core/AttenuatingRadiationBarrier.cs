@@ -18,6 +18,9 @@ namespace RadiationSimulation
         [Min(0f)]
         public float normalThickness;
 
+        private void OnEnable() => RadiationParticleSimulation.RegisterBarrier(this);
+        private void OnDisable() => RadiationParticleSimulation.UnregisterBarrier(this);
+
         public RadiationInteractionResult ProcessRadiation(RadiationParticle particle, RaycastHit hit)
         {
             if (opaque)

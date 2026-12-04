@@ -30,12 +30,100 @@ namespace RadiationSimulation
     public sealed class RadiationParticleSimulation : MonoBehaviour, IRadiationTelemetry
     {
         private static readonly List<RadiationParticle> Active = new(1024);
+        private static readonly List<TrackedBarrier> TrackedBarriers = new(64);
+        private static readonly List<MovedBarrier> MovedBarriers = new(16);
         private static RadiationParticleSimulation instance;
         private static readonly Stopwatch StepWatch = new();
         private static float lastStepMilliseconds;
         private static int lastStepSubsteps;
         private static int activeEmitters;
         private static readonly ProfilerMarker StepMarker = new("Radiation.FixedStep");
+
+        private sealed class TrackedBarrier
+        {
+            public AttenuatingRadiationBarrier Barrier;
+            public Collider Collider;
+            public Transform Transform;
+            public Matrix4x4 PreviousLocalToWorld;
+            public Matrix4x4 PreviousWorldToLocal;
+            public Bounds PreviousBounds;
+            public bool HasPrevious;
+        }
+
+        internal readonly struct MovedBarrier
+        {
+            public readonly AttenuatingRadiationBarrier Barrier;
+            public readonly Collider Collider;
+            public readonly BoxCollider BoxCollider;
+            public readonly Transform Transform;
+            public readonly Matrix4x4 PreviousWorldToLocal;
+            public readonly Matrix4x4 CurrentWorldToLocal;
+            public readonly Matrix4x4 PreviousToCurrent;
+            public readonly Bounds SweptBounds;
+            public readonly Bounds CurrentBounds;
+            public readonly int LayerBit;
+            public readonly bool SupportsClosestPoint;
+
+            public MovedBarrier(
+                AttenuatingRadiationBarrier barrier,
+                Collider collider,
+                Matrix4x4 previousWorldToLocal,
+                Matrix4x4 currentWorldToLocal,
+                Matrix4x4 previousToCurrent,
+                Bounds sweptBounds,
+                Bounds currentBounds)
+            {
+                Barrier = barrier;
+                Collider = collider;
+                BoxCollider = collider as BoxCollider;
+                Transform = collider.transform;
+                PreviousWorldToLocal = previousWorldToLocal;
+                CurrentWorldToLocal = currentWorldToLocal;
+                PreviousToCurrent = previousToCurrent;
+                SweptBounds = sweptBounds;
+                CurrentBounds = currentBounds;
+                LayerBit = 1 << collider.gameObject.layer;
+                SupportsClosestPoint = collider is not MeshCollider mesh || mesh.convex;
+            }
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticState()
+        {
+            Active.Clear();
+            TrackedBarriers.Clear();
+            MovedBarriers.Clear();
+            activeEmitters = 0;
+            instance = null;
+        }
+
+        internal static void RegisterBarrier(AttenuatingRadiationBarrier barrier)
+        {
+            if (barrier == null) return;
+            for (int i = 0; i < TrackedBarriers.Count; i++)
+            {
+                if (ReferenceEquals(TrackedBarriers[i].Barrier, barrier)) return;
+            }
+            TrackedBarriers.Add(new TrackedBarrier
+            {
+                Barrier = barrier,
+                Collider = barrier.GetComponent<Collider>(),
+                Transform = barrier.transform,
+                HasPrevious = false
+            });
+        }
+
+        internal static void UnregisterBarrier(AttenuatingRadiationBarrier barrier)
+        {
+            if (barrier == null) return;
+            for (int i = TrackedBarriers.Count - 1; i >= 0; i--)
+            {
+                if (ReferenceEquals(TrackedBarriers[i].Barrier, barrier) || TrackedBarriers[i].Barrier == null)
+                {
+                    TrackedBarriers.RemoveAt(i);
+                }
+            }
+        }
 
         /// <summary>Телеметрия для UI через интерфейс.</summary>
         public static IRadiationTelemetry Telemetry => EnsureInstance();
@@ -105,11 +193,21 @@ namespace RadiationSimulation
 
         private void FixedUpdate() => Step(Time.fixedDeltaTime);
 
+        private void LateUpdate()
+        {
+            // Если пользователь сдвинул преграду в Update (в том числе на паузе
+            // или между тиками FixedUpdate), применяем перехват до отрисовки
+            // RadiationParticleView (DefaultExecutionOrder 100), чтобы частицы не
+            // проскакивали за свинцовую стену даже на один кадр.
+            SweepMovedBarriers(syncTransformsIfNeeded: true);
+        }
+
         /// <summary>Один физический шаг всех частиц. Публичный для пошаговой отладки.</summary>
         public static void Step(float deltaTime)
         {
             if (Active.Count == 0 || deltaTime <= 0f)
             {
+                UpdateTrackedBarrierPoses();
                 lastStepMilliseconds = 0f;
                 lastStepSubsteps = 0;
                 return;
@@ -120,6 +218,7 @@ namespace RadiationSimulation
             // Walls may have moved in Update: synchronize once per step,
             // rather than once per particle.
             Physics.SyncTransforms();
+            SweepMovedBarriers(syncTransformsIfNeeded: false);
             int substeps = 0;
             // Обход с конца: удаление частицы переставляет на её место последнюю,
             // которая уже обработана на этом шаге.
@@ -140,6 +239,134 @@ namespace RadiationSimulation
             StepWatch.Stop();
             lastStepMilliseconds = (float)StepWatch.Elapsed.TotalMilliseconds;
             lastStepSubsteps = substeps;
+        }
+
+        private static void UpdateTrackedBarrierPoses()
+        {
+            if (TrackedBarriers.Count == 0) return;
+            bool synced = false;
+            for (int i = TrackedBarriers.Count - 1; i >= 0; i--)
+            {
+                TrackedBarrier tracked = TrackedBarriers[i];
+                if (tracked.Barrier == null)
+                {
+                    TrackedBarriers.RemoveAt(i);
+                    continue;
+                }
+                if (tracked.Collider == null) tracked.Collider = tracked.Barrier.GetComponent<Collider>();
+                if (tracked.Collider == null || !tracked.Collider.enabled || !tracked.Barrier.isActiveAndEnabled)
+                {
+                    tracked.HasPrevious = false;
+                    continue;
+                }
+                Transform tr = tracked.Transform;
+                Matrix4x4 currL2W = tr.localToWorldMatrix;
+                if (tracked.HasPrevious && currL2W == tracked.PreviousLocalToWorld) continue;
+                if (!synced)
+                {
+                    Physics.SyncTransforms();
+                    synced = true;
+                }
+                tracked.PreviousLocalToWorld = currL2W;
+                tracked.PreviousWorldToLocal = tr.worldToLocalMatrix;
+                tracked.PreviousBounds = tracked.Collider.bounds;
+                tracked.HasPrevious = true;
+            }
+        }
+
+        private static void SweepMovedBarriers(bool syncTransformsIfNeeded)
+        {
+            if (TrackedBarriers.Count == 0) return;
+            MovedBarriers.Clear();
+            bool synced = !syncTransformsIfNeeded;
+
+            for (int i = TrackedBarriers.Count - 1; i >= 0; i--)
+            {
+                TrackedBarrier tracked = TrackedBarriers[i];
+                if (tracked.Barrier == null)
+                {
+                    TrackedBarriers.RemoveAt(i);
+                    continue;
+                }
+                if (tracked.Collider == null) tracked.Collider = tracked.Barrier.GetComponent<Collider>();
+                if (tracked.Collider == null || !tracked.Collider.enabled || !tracked.Barrier.isActiveAndEnabled)
+                {
+                    tracked.HasPrevious = false;
+                    continue;
+                }
+
+                Transform tr = tracked.Transform;
+                Matrix4x4 currL2W = tr.localToWorldMatrix;
+                if (!tracked.HasPrevious)
+                {
+                    if (!synced)
+                    {
+                        Physics.SyncTransforms();
+                        synced = true;
+                    }
+                    tracked.PreviousLocalToWorld = currL2W;
+                    tracked.PreviousWorldToLocal = tr.worldToLocalMatrix;
+                    tracked.PreviousBounds = tracked.Collider.bounds;
+                    tracked.HasPrevious = true;
+                    continue;
+                }
+
+                if (currL2W == tracked.PreviousLocalToWorld) continue;
+
+                if (!synced)
+                {
+                    Physics.SyncTransforms();
+                    synced = true;
+                }
+
+                Matrix4x4 currW2L = tr.worldToLocalMatrix;
+                Bounds currBounds = tracked.Collider.bounds;
+
+                if (Active.Count > 0 && Mathf.Abs(currL2W.determinant) > 1e-12f && Mathf.Abs(tracked.PreviousLocalToWorld.determinant) > 1e-12f)
+                {
+                    Bounds swept = tracked.PreviousBounds;
+                    swept.Encapsulate(currBounds);
+                    // Если преграда поворачивалась или масштабировалась, углы
+                    // описывают дугу за пределами линейного объединения двух AABB.
+                    if (!SameLinearBasis(tracked.PreviousLocalToWorld, currL2W))
+                    {
+                        float margin = 0.5f * Mathf.Max(tracked.PreviousBounds.extents.magnitude, currBounds.extents.magnitude);
+                        swept.Expand(margin * 2f);
+                    }
+                    Matrix4x4 prevToCurr = currL2W * tracked.PreviousWorldToLocal;
+                    MovedBarriers.Add(new MovedBarrier(
+                        tracked.Barrier,
+                        tracked.Collider,
+                        tracked.PreviousWorldToLocal,
+                        currW2L,
+                        prevToCurr,
+                        swept,
+                        currBounds));
+                }
+
+                tracked.PreviousLocalToWorld = currL2W;
+                tracked.PreviousWorldToLocal = currW2L;
+                tracked.PreviousBounds = currBounds;
+            }
+
+            if (MovedBarriers.Count == 0 || Active.Count == 0) return;
+
+            for (int i = Active.Count - 1; i >= 0; i--)
+            {
+                if (i >= Active.Count) continue;
+                RadiationParticle particle = Active[i];
+                if (particle == null) continue;
+                particle.HandleMovedBarriers(MovedBarriers);
+            }
+            MovedBarriers.Clear();
+        }
+
+        private static bool SameLinearBasis(in Matrix4x4 a, in Matrix4x4 b)
+        {
+            const float eps = 1e-5f;
+            return Mathf.Abs(a.m00 - b.m00) <= eps && Mathf.Abs(a.m01 - b.m01) <= eps && Mathf.Abs(a.m02 - b.m02) <= eps &&
+                   Mathf.Abs(a.m10 - b.m10) <= eps && Mathf.Abs(a.m11 - b.m11) <= eps && Mathf.Abs(a.m12 - b.m12) <= eps &&
+                   Mathf.Abs(a.m20 - b.m20) <= eps && Mathf.Abs(a.m21 - b.m21) <= eps && Mathf.Abs(a.m22 - b.m22) <= eps;
         }
     }
 
