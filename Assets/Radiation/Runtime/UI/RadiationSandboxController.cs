@@ -1162,7 +1162,7 @@ namespace RadiationSimulation
         /// <summary>Подпись вида размещения: одна и та же на кнопке, в подсказке и в статусе.</summary>
         public static string LabelOf(PlacementKind kind) => kind switch
         {
-            PlacementKind.OpaqueBarrier => "Бетонная стена",
+            PlacementKind.OpaqueBarrier => "wall welk",
             PlacementKind.LeadWall => "Свинцовая стена",
             PlacementKind.Lead => "Арматура",
             PlacementKind.Mirror => "Зеркало",

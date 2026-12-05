@@ -12,8 +12,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 2f2bcb3d9d4e4cc39d4a7fba4f2e7d11, type: 3}
   m_Name: RadiationPrefabCatalog
   m_EditorClassIdentifier: Radiation.Runtime::RadiationSimulation.RadiationPrefabCatalog
-  barrier: {fileID: 686328714037498781, guid: b85ae8aef8243074f8c70dd0248ebe27, type: 3}
-  leadWall: {fileID: 1224113302672548242, guid: 1b9abd02aa1fa394fa09ce3eada99755, type: 3}
+  barrier: {fileID: 2474610804860162821, guid: 240e484e35c1cfb4aad3923882289db0, type: 3}
+  leadWall: {fileID: 3987546894664991024, guid: c1667c940b0254e4ba010b59ebf67f26, type: 3}
   lead: {fileID: 6063632129685861892, guid: 68c5da082b9eb4d42921ab7aa375579f, type: 3}
   mirror: {fileID: 1445766564791726085, guid: 6f8075c5a4c173948b285118279439ca, type: 3}
   magnet: {fileID: 4954202241527752448, guid: 43ed0d93a9cdaa9459dc5ffca4a54a93, type: 3}
