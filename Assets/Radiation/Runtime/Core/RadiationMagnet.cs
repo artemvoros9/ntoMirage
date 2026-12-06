@@ -82,7 +82,11 @@ namespace RadiationSimulation
                 return new RadiationMagnetEffect(omega, Vector3.zero);
             }
 
-            public void FlipPolarity(RadiationMagnet magnet) => magnet.RotatePolarity180();
+            public void FlipPolarity(RadiationMagnet magnet)
+            {
+                magnet.ToggleAllPolarities();
+                magnet.RotatePolarity180();
+            }
             public string GetPolarityButtonLabel(RadiationMagnet magnet) => "Поменять полярность";
             public string GetSummarySuffix(RadiationMagnet magnet) => "";
 
@@ -122,10 +126,8 @@ namespace RadiationSimulation
 
             public void FlipPolarity(RadiationMagnet magnet)
             {
-                if (magnet.fieldSources != null && magnet.fieldSources.Length > 0)
-                    magnet.RotatePolarity180();
-                else
-                    magnet.ToggleBasePolarity();
+                magnet.ToggleAllPolarities();
+                magnet.RotatePolarity180();
             }
 
             public string GetPolarityButtonLabel(RadiationMagnet magnet) => "Поменять полярность";
@@ -157,18 +159,20 @@ namespace RadiationSimulation
                 // Attract — только притягивает (−delta), Repel — только отталкивает (+delta).
                 float radialSign = magnet.polarity == RadiationMagnetPolarity.Attract ? -1f : 1f;
                 Vector3 outward = delta / distance;
-                Vector3 acceleration = outward * (radialSign * Mathf.Abs(chargeToMass) * field * referenceSpeed);
+                // Alpha and beta have opposite charges and must respond in opposite directions.
+                Vector3 acceleration = outward * (radialSign * chargeToMass * field * referenceSpeed);
                 if (magnet.maxAcceleration > 0f)
                     acceleration = Vector3.ClampMagnitude(acceleration, magnet.maxAcceleration);
                 return new RadiationMagnetEffect(Vector3.zero, acceleration);
             }
 
-            public void FlipPolarity(RadiationMagnet magnet) => magnet.ToggleBasePolarity();
+            public void FlipPolarity(RadiationMagnet magnet)
+            {
+                magnet.ToggleAllPolarities();
+                magnet.RotatePolarity180();
+            }
 
-            public string GetPolarityButtonLabel(RadiationMagnet magnet) =>
-                magnet.polarity == RadiationMagnetPolarity.Attract
-                    ? "Поменять полярность (притяжение)"
-                    : "Поменять полярность (отталкивание)";
+            public string GetPolarityButtonLabel(RadiationMagnet magnet) => "Поменять полярность";
 
             public string GetSummarySuffix(RadiationMagnet magnet) =>
                 magnet.polarity == RadiationMagnetPolarity.Attract ? " · притяжение" : " · отталкивание";
@@ -256,7 +260,8 @@ namespace RadiationSimulation
 
         public static RadiationMagnetEffect EvaluateField(Vector3 position, Vector3 velocity, RadiationParticle particle)
         {
-            if (particle == null) return RadiationMagnetEffect.Zero;
+            if (particle == null || particle.ParticleType == RadiationParticleType.Gamma)
+                return RadiationMagnetEffect.Zero;
             float chargeToMass = particle.ChargeToMass;
             if (chargeToMass == 0f || ActiveMagnets.Count == 0) return RadiationMagnetEffect.Zero;
 
@@ -340,11 +345,19 @@ namespace RadiationSimulation
             transform.localEulerAngles = localAngles;
         }
 
-        private void ToggleBasePolarity()
+        private void ToggleAllPolarities()
         {
             polarity = polarity == RadiationMagnetPolarity.Attract
                 ? RadiationMagnetPolarity.Repel
                 : RadiationMagnetPolarity.Attract;
+            if (fieldSources == null) return;
+            foreach (FieldSource source in fieldSources)
+            {
+                if (source == null) continue;
+                source.polarity = source.polarity == RadiationMagnetPolarity.Attract
+                    ? RadiationMagnetPolarity.Repel
+                    : RadiationMagnetPolarity.Attract;
+            }
         }
 
         private static Color GizmoColorFor(RadiationMagnetPolarity sourcePolarity) =>

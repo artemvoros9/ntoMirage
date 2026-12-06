@@ -16,6 +16,6 @@ MonoBehaviour:
   leadWall: {fileID: 3987546894664991024, guid: c1667c940b0254e4ba010b59ebf67f26, type: 3}
   lead: {fileID: 6063632129685861892, guid: 68c5da082b9eb4d42921ab7aa375579f, type: 3}
   mirror: {fileID: 1445766564791726085, guid: 6f8075c5a4c173948b285118279439ca, type: 3}
-  magnet: {fileID: 4954202241527752448, guid: 43ed0d93a9cdaa9459dc5ffca4a54a93, type: 3}
+  magnet: {fileID: 2314040376977859341, guid: 1af9e5fe49edf4e459e14251b1648e3a, type: 3}
   dosimeter: {fileID: 5338074723865532413, guid: 84409d788c7849641aafe91d3c288975, type: 3}
   source: {fileID: 7880507670679806327, guid: 89dd69e9645dbbd41a98e0b5504c3bd6, type: 3}
