@@ -377,8 +377,9 @@ namespace RadiationSimulation
                 float accelMagnitude = 0f;
                 if (ParticleType != RadiationParticleType.Gamma)
                 {
-                    Vector3 omega = RadiationMagnet.EvaluateAngularVelocity(position, velocity, this);
-                    Vector3 linearAccel = RadiationMagnet.EvaluateLinearAcceleration(position, velocity, this);
+                    RadiationMagnetEffect field = RadiationMagnet.EvaluateField(position, velocity, this);
+                    Vector3 omega = field.AngularVelocity;
+                    Vector3 linearAccel = field.LinearAcceleration;
                     float omegaMagnitude = omega.magnitude;
                     accelMagnitude = linearAccel.magnitude;
                     if (omegaMagnitude > 1e-6f)

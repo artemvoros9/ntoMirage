@@ -305,7 +305,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 7709899176999739417, guid: 43ed0d93a9cdaa9459dc5ffca4a54a93, type: 3}
       propertyPath: mode
-      value: 1
+      value: 2
       objectReference: {fileID: 0}
     - target: {fileID: 9081418994639647642, guid: 43ed0d93a9cdaa9459dc5ffca4a54a93, type: 3}
       propertyPath: strength
@@ -378,7 +378,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 7709899176999739417, guid: 43ed0d93a9cdaa9459dc5ffca4a54a93, type: 3}
       propertyPath: mode
-      value: 1
+      value: 2
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
@@ -1221,7 +1221,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 7709899176999739417, guid: 43ed0d93a9cdaa9459dc5ffca4a54a93, type: 3}
       propertyPath: mode
-      value: 1
+      value: 2
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

@@ -104,13 +104,29 @@ namespace RadiationSimulation
             {
                 if (ReferenceEquals(TrackedBarriers[i].Barrier, barrier)) return;
             }
+            Collider resolved = ResolveBarrierCollider(barrier);
             TrackedBarriers.Add(new TrackedBarrier
             {
                 Barrier = barrier,
-                Collider = barrier.GetComponent<Collider>(),
-                Transform = barrier.transform,
+                Collider = resolved,
+                Transform = resolved != null ? resolved.transform : barrier.transform,
                 HasPrevious = false
             });
+        }
+
+        private static bool IsUsableCollider(Collider collider) =>
+            collider != null && collider.enabled && (collider is not MeshCollider mesh || mesh.sharedMesh != null);
+
+        private static Collider ResolveBarrierCollider(AttenuatingRadiationBarrier barrier)
+        {
+            if (barrier == null) return null;
+            Collider own = barrier.GetComponent<Collider>();
+            if (IsUsableCollider(own)) return own;
+            foreach (Collider child in barrier.GetComponentsInChildren<Collider>(false))
+            {
+                if (IsUsableCollider(child)) return child;
+            }
+            return own;
         }
 
         internal static void UnregisterBarrier(AttenuatingRadiationBarrier barrier)
@@ -253,8 +269,13 @@ namespace RadiationSimulation
                     TrackedBarriers.RemoveAt(i);
                     continue;
                 }
-                if (tracked.Collider == null) tracked.Collider = tracked.Barrier.GetComponent<Collider>();
-                if (tracked.Collider == null || !tracked.Collider.enabled || !tracked.Barrier.isActiveAndEnabled)
+                if (!IsUsableCollider(tracked.Collider))
+                {
+                    tracked.Collider = ResolveBarrierCollider(tracked.Barrier);
+                    tracked.Transform = tracked.Collider != null ? tracked.Collider.transform : tracked.Barrier.transform;
+                    tracked.HasPrevious = false;
+                }
+                if (!IsUsableCollider(tracked.Collider) || !tracked.Barrier.isActiveAndEnabled)
                 {
                     tracked.HasPrevious = false;
                     continue;
@@ -288,8 +309,13 @@ namespace RadiationSimulation
                     TrackedBarriers.RemoveAt(i);
                     continue;
                 }
-                if (tracked.Collider == null) tracked.Collider = tracked.Barrier.GetComponent<Collider>();
-                if (tracked.Collider == null || !tracked.Collider.enabled || !tracked.Barrier.isActiveAndEnabled)
+                if (!IsUsableCollider(tracked.Collider))
+                {
+                    tracked.Collider = ResolveBarrierCollider(tracked.Barrier);
+                    tracked.Transform = tracked.Collider != null ? tracked.Collider.transform : tracked.Barrier.transform;
+                    tracked.HasPrevious = false;
+                }
+                if (!IsUsableCollider(tracked.Collider) || !tracked.Barrier.isActiveAndEnabled)
                 {
                     tracked.HasPrevious = false;
                     continue;
