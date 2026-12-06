@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 namespace RadiationSimulation
 {
-    /// <summary>Силуэтная обводка реальной геометрии выбранной модели.</summary>
+    
     internal static class SelectionHighlight
     {
         private const string ShaderName = "Radiation/Selection Outline";
@@ -49,8 +49,8 @@ namespace RadiationSimulation
                     }
                     if (mesh == null) continue;
 
-                    // Копия является дочерним объектом исходного меша. Поэтому
-                    // сохраняются повороты/масштабы всех FBX-предков без lossyScale.
+                    
+                    
                     GameObject copy = new GameObject(source.name + " Selection Outline") { hideFlags = HideFlags.DontSave };
                     copy.transform.SetParent(source.transform, false);
                     copy.transform.localPosition = Vector3.zero;
@@ -61,9 +61,9 @@ namespace RadiationSimulation
                     MeshFilter copyFilter = copy.AddComponent<MeshFilter>();
                     copyFilter.sharedMesh = mesh;
                     MeshRenderer copyRenderer = copy.AddComponent<MeshRenderer>();
-                    // FBX-модель может содержать несколько submesh. Назначаем
-                    // outline-материал каждому слоту, чтобы контур не пропадал
-                    // на отдельных частях модели.
+                    
+                    
+                    
                     int materialSlots = Mathf.Max(1, mesh.subMeshCount);
                     var outlineMaterials = new Material[materialSlots];
                     for (int slot = 0; slot < outlineMaterials.Length; slot++)
@@ -94,8 +94,8 @@ namespace RadiationSimulation
             if (requested == null) return null;
             if (HasVisualRenderer(requested)) return requested;
 
-            // RadiationSource в демо — пустой дочерний Transform, а FBX-меш
-            // находится у ближайшего родителя.
+            
+            
             for (Transform parent = requested.transform.parent; parent != null; parent = parent.parent)
                 if (HasVisualRenderer(parent.gameObject)) return parent.gameObject;
             return requested;

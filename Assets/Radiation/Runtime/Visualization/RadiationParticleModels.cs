@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace RadiationSimulation
 {
-    /// <summary>Visual meshes used for alpha and beta radiation particles.</summary>
+    
     [CreateAssetMenu(menuName = "Radiation/Particle Models")]
     public sealed class RadiationParticleModels : ScriptableObject
     {

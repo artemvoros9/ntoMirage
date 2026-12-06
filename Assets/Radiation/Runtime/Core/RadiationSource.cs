@@ -9,17 +9,17 @@ namespace RadiationSimulation
 
     public static class RadiationParticleProperties
     {
-        // Scaled simulation units: alpha nuclei are positive and heavy, beta
-        // electrons are negative and light. Their opposite q/m signs make them
-        // turn in opposite directions in the same magnetic field.
+        
+        
+        
         public static float ChargeToMass(RadiationParticleType type) =>
             type == RadiationParticleType.Beta ? -2.5f : type == RadiationParticleType.Gamma ? 0f : 0.5f;
     }
 
-    /// <summary>
-    /// Настраиваемый излучатель. Частицы берутся из пула (без Instantiate/Destroy
-    /// во время работы), пул заранее прогревается.
-    /// </summary>
+    
+    
+    
+    
     public sealed class RadiationSource : MonoBehaviour, IInspectable, IRadiationEmitterControl
     {
         [Header("Emission")]
@@ -44,6 +44,8 @@ namespace RadiationSimulation
         private readonly Stack<RadiationParticle> pool = new();
         private readonly HashSet<RadiationParticle> activeParticles = new();
         private readonly List<RadiationParticle> scratch = new();
+        private const int MaxParticlesUiLimit = 100000;
+        private const int MaxPoolGrowthPerUpdate = 256;
         private float emissionAccumulator;
         private bool warnedMissingPrefab;
         private bool registered;
@@ -149,12 +151,12 @@ namespace RadiationSimulation
 
         private void Start()
         {
-            // Прогреваем весь допустимый пул заранее: Emit не должен создавать
-            // GameObject во время работы симуляции.
+            
+            
             Prewarm(maxParticles);
         }
 
-        /// <summary>Создать частицы в пуле заранее, чтобы выстрел не вызывал Instantiate.</summary>
+        
         public void Prewarm(int count)
         {
             if (particlePrefab == null) return;
@@ -172,6 +174,16 @@ namespace RadiationSimulation
             }
         }
 
+        private void EnsurePoolForEmission(int count)
+        {
+            int missing = count - pool.Count;
+            if (missing <= 0) return;
+            
+            
+            int growth = Mathf.Min(missing, MaxPoolGrowthPerUpdate);
+            Prewarm(activeParticles.Count + pool.Count + growth);
+        }
+
         private void Update()
         {
             if (emissionRate <= 0f) return;
@@ -182,7 +194,9 @@ namespace RadiationSimulation
             }
             emissionAccumulator += emissionRate * Time.deltaTime;
             int available = Mathf.Max(0, maxParticles - activeParticles.Count);
-            int count = Mathf.Min(Mathf.FloorToInt(emissionAccumulator), available);
+            int requested = Mathf.Min(Mathf.FloorToInt(emissionAccumulator), available);
+            EnsurePoolForEmission(requested);
+            int count = Mathf.Min(requested, pool.Count);
             emissionAccumulator -= Mathf.Floor(emissionAccumulator);
             for (int i = 0; i < count; i++)
             {
@@ -190,13 +204,15 @@ namespace RadiationSimulation
             }
         }
 
-        /// <summary>Разовый залп: не зависит от EmissionRate и не копит аккумулятор.</summary>
+        
         public int EmitBurst(int count)
         {
             if (count <= 0 || !isActiveAndEnabled) return 0;
             int emitted = 0;
             int available = Mathf.Max(0, maxParticles - activeParticles.Count);
             int total = Mathf.Min(count, available);
+            
+            Prewarm(activeParticles.Count + total);
             for (int i = 0; i < total; i++)
             {
                 if (!Emit()) break;
@@ -205,11 +221,11 @@ namespace RadiationSimulation
             return emitted;
         }
 
-        /// <summary>Мгновенно убирает все частицы источника, не трогая настройки эмиссии.</summary>
+        
         public void ClearParticles()
         {
             if (activeParticles.Count == 0) return;
-            // Retire() меняет activeParticles через Release(), поэтому работаем по копии.
+            
             scratch.Clear();
             foreach (RadiationParticle particle in activeParticles) scratch.Add(particle);
             for (int i = 0; i < scratch.Count; i++)
@@ -220,7 +236,7 @@ namespace RadiationSimulation
             activeParticles.Clear();
         }
 
-        /// <summary>Копия активных частиц (набор меняется между проходами IMGUI).</summary>
+        
         public void CopyActiveParticles(List<RadiationParticle> destination)
         {
             if (destination == null) return;
@@ -247,11 +263,11 @@ namespace RadiationSimulation
             }
             RadiationParticle particle = null;
             while (pool.Count > 0 && particle == null) particle = pool.Pop();
-            // Runtime Instantiate запрещён: если пул исчерпан, пропускаем эмиссию.
+            
             if (particle == null) return false;
             Transform particleTransform = particle.transform;
-            // Частица движется в мировом пространстве и не наследует движение
-            // источника (важно для активированного критического объекта).
+            
+            
             if (particleTransform.parent != null) particleTransform.SetParent(null, true);
             particleTransform.SetPositionAndRotation(transform.position, transform.rotation);
             activeParticles.Add(particle);
@@ -310,7 +326,7 @@ namespace RadiationSimulation
 
         private void OnDestroy()
         {
-            // Пул живёт в корне сцены; при удалении источника освобождаем его.
+            
             while (pool.Count > 0)
             {
                 RadiationParticle particle = pool.Pop();
@@ -334,7 +350,7 @@ namespace RadiationSimulation
                 Gizmos.DrawRay(transform.position, transform.forward * 2f);
         }
 
-        // ───────────── IRadiationEmitterControl ─────────────
+        
         string IRadiationEmitterControl.EmitterName => gameObject.name;
 
         public bool EmissionEnabled
@@ -360,7 +376,7 @@ namespace RadiationSimulation
             }
         }
 
-        // ───────────── IInspectable ─────────────
+        
         private static readonly string[] TypeOptions = { "Альфа", "Бета", "Гамма" };
         private static readonly string[] ShapeOptions = { "Сфера", "Конус", "Луч" };
         private const int PRate = 1, PSpeed = 2, PLife = 3, PVariation = 4, PIntensity = 5, PCone = 6, PMax = 7,
@@ -384,7 +400,7 @@ namespace RadiationSimulation
             fields.Add(InspectField.Slider(PVariation, "Разброс времени жизни", lifetimeVariation, 0f, 1f, "0.00", "Случайное отклонение срока жизни каждой частицы."));
             fields.Add(InspectField.Slider(PIntensity, "Начальная интенсивность", initialIntensity, 0f, 50f, "0.00", "Интенсивность частицы при рождении."));
             fields.Add(InspectField.Slider(PCone, "Угол конуса", coneAngle, 0f, 180f, "0'°'", "Половинный угол раствора в режиме «Конус»."));
-            fields.Add(InspectField.IntSlider(PMax, "Максимум частиц", maxParticles, 1, 10000, "Предел одновременно активных частиц источника."));
+            fields.Add(InspectField.IntSlider(PMax, "Максимум частиц", maxParticles, 1, MaxParticlesUiLimit, "Предел одновременно активных частиц источника."));
             fields.Add(InspectField.Slider(PReference, "Опорная дистанция", referenceDistance, .01f, 20f, "0.00", "До этой дистанции спада нет, дальше — обратные квадраты."));
             fields.Add(InspectField.Slider(PMinSize, "Мин. размер частицы", minParticleSize, .001f, .5f, "0.000", "Нижняя граница визуального размера частицы."));
             fields.Add(InspectField.Slider(PMaxSize, "Макс. размер частицы", maxParticleSize, .001f, 1f, "0.000", "Верхняя граница визуального размера частицы."));

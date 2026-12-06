@@ -3,10 +3,10 @@ using UnityEngine;
 
 namespace RadiationSimulation
 {
-    // Kept numeric values for compatibility with existing serialized scenes.
+    
     public enum RadiationMagnetPolarity { Attract, Repel }
 
-    /// <summary>Uniform-ish magnetic field whose force is the Lorentz q/m(v x B).</summary>
+    
     public sealed class RadiationMagnet : MonoBehaviour, IInspectable, IMovementTargetProvider
     {
         private static readonly List<RadiationMagnet> ActiveMagnets = new();
@@ -62,12 +62,12 @@ namespace RadiationSimulation
             ActiveMagnets.Remove(this);
         }
 
-        /// <summary>Angular velocity qB/m; B follows the magnet's local up axis.</summary>
+        
         public static Vector3 EvaluateAngularVelocity(Vector3 position, Vector3 velocity, RadiationParticle particle)
         {
             if (particle == null) return Vector3.zero;
-            // Гамма-кванты нейтральны (q/m = 0), а без активных магнитов поле
-            // равно нулю: выходим сразу, не обходя магниты впустую.
+            
+            
             float chargeToMass = particle.ChargeToMass;
             if (chargeToMass == 0f || ActiveMagnets.Count == 0) return Vector3.zero;
 
@@ -87,9 +87,9 @@ namespace RadiationSimulation
                 float field = m.strength;
                 if (!m.affectParticlesOutsideRadius)
                 {
-                    // Сравнение квадратов расстояний без извлечения корня: частицы
-                    // вне радиуса (самый частый случай) отбрасываются дешёвой
-                    // операцией, Mathf.Sqrt вызывается только внутри радиуса.
+                    
+                    
+                    
                     float distSq = delta.sqrMagnitude;
                     float radiusSq = radius * radius;
                     if (distSq >= radiusSq) continue;
@@ -97,7 +97,7 @@ namespace RadiationSimulation
                 }
                 float sign = m.polarity == RadiationMagnetPolarity.Attract ? 1f : -1f;
                 Vector3 omega = chargeToMass * sign * field * magnetTransform.up;
-                // Limit excessive curvature without ever adding velocity along the field.
+                
                 if (m.maxAcceleration > 0f && velocity.sqrMagnitude > 1e-12f)
                     omega = Vector3.ClampMagnitude(omega, m.maxAcceleration / velocity.magnitude);
                 result += omega;
@@ -118,9 +118,9 @@ namespace RadiationSimulation
         public string InspectorTitle => "Магнит";
         public string InspectorSummary => $"Поле {strength:0.00} · радиус {radius:0.00}" + (enabled ? "" : " · выключен");
         public int InspectorOrder => 3;
-        // Магнит часто является дочерней частью составной модели. Помечаем его
-        // частью модели, чтобы RadiationSandboxController поднимал перемещение
-        // к корню объекта, а не оставлял на дочернем Transform.
+        
+        
+        
         public InspectableRole SelectionRole => InspectableRole.ModelPart;
         public bool CanBeSelected => true;
         public void DescribeProperties(List<InspectField> fields)

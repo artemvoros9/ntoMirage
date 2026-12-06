@@ -3,14 +3,14 @@ using UnityEngine;
 
 namespace RadiationSimulation
 {
-    /// <summary>Тип элемента в описании свойств объекта.</summary>
+    
     public enum InspectFieldKind { Header, Info, Slider, IntSlider, Toggle, Choice, Button }
 
-    /// <summary>
-    /// Описание одного свойства объекта симуляции. Объект сам перечисляет свои
-    /// свойства, любой UI (IMGUI, uGUI, консоль) только рисует их и возвращает
-    /// изменения через <see cref="IInspectable.ApplyProperties"/>.
-    /// </summary>
+    
+    
+    
+    
+    
     public struct InspectField
     {
         public int Id;
@@ -45,7 +45,7 @@ namespace RadiationSimulation
             new InspectField { Id = id, Kind = InspectFieldKind.Button, Label = label, Hint = hint };
     }
 
-    /// <summary>Команда от UI: новое значение свойства (для кнопок значение = 1).</summary>
+    
     public readonly struct InspectData
     {
         public readonly int PropertyId;
@@ -61,21 +61,21 @@ namespace RadiationSimulation
         public int AsInt => Mathf.RoundToInt(Value);
     }
 
-    /// <summary>Как объект участвует в выборе мышью и группировке модели.</summary>
+    
     public enum InspectableRole
     {
-        /// <summary>Самостоятельный объект (магнит, дозиметр, критический объект…).</summary>
+        
         Standalone,
-        /// <summary>Излучатель: модель с одним излучателем перемещается целиком.</summary>
+        
         Emitter,
-        /// <summary>Часть модели излучателя (экран, зеркало), не мешает выбирать модель целиком.</summary>
+        
         ModelPart
     }
 
-    /// <summary>
-    /// Единственный канал между UI и объектами симуляции: UI читает описание
-    /// свойств и отправляет изменения, не зная конкретных классов ядра.
-    /// </summary>
+    
+    
+    
+    
     public interface IInspectable
     {
         string InspectorTitle { get; }
@@ -87,28 +87,28 @@ namespace RadiationSimulation
         void ApplyProperties(in InspectData data);
     }
 
-    /// <summary>Объект, который UI показывает в общей панели без выбора (поле дозиметров, сценарий).</summary>
+    
     public interface IGlobalInspectable : IInspectable
     {
         string GlobalPanelTitle { get; }
     }
 
-    /// <summary>Получает уведомление о выборе мышью (например, чтобы включить свой Renderer для обводки).</summary>
+    
     public interface ISelectionAware
     {
         void OnSelectionChanged(bool selected);
     }
 
-    /// <summary>A selectable model that owns a child emitter.</summary>
+    
     public interface IEmitterHost { }
 
-    /// <summary>Позволяет дочернему компоненту указать объект, который должен перемещаться при выборе.</summary>
+    
     public interface IMovementTargetProvider
     {
         Transform MovementTarget { get; }
     }
 
-    /// <summary>Снимок состояния частицы для отображения в UI.</summary>
+    
     public readonly struct RadiationParticleInfo
     {
         public readonly RadiationParticleType Type;
@@ -127,7 +127,7 @@ namespace RadiationSimulation
         }
     }
 
-    /// <summary>Управление излучателем из UI (залп, очистка, пуск/стоп, список частиц).</summary>
+    
     public interface IRadiationEmitterControl
     {
         string EmitterName { get; }
@@ -139,7 +139,7 @@ namespace RadiationSimulation
         void CopyParticleInfo(List<RadiationParticleInfo> destination, int maxCount);
     }
 
-    /// <summary>Телеметрия ядра для информационной панели.</summary>
+    
     public interface IRadiationTelemetry
     {
         int ActiveParticleCount { get; }

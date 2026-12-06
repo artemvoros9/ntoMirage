@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace RadiationSimulation
 {
-    /// <summary>Accumulated dose receiver. Dose is added only by particle intersections.</summary>
+    
     [RequireComponent(typeof(Collider))]
     public sealed class RadiationDosimeter : MonoBehaviour, IRadiationVolume, IInspectable, ISelectionAware
     {
@@ -37,8 +37,8 @@ namespace RadiationSimulation
         public void ProcessVolume(RadiationParticle particle, float pathLength) => RegisterIntersection(particle, pathLength);
         public float GetSpeedMultiplier(RadiationParticle particle) => 1f;
 
-        // Регистрация в реестре объёмов: пока объёмов нет, ядро не тратит
-        // OverlapCapsule на каждом подшаге каждой частицы.
+        
+        
         private void OnEnable() => RadiationVolumeRegistry.Register(this);
         private void OnDisable() => RadiationVolumeRegistry.Unregister(this);
 

@@ -21,8 +21,8 @@ Shader "Radiation/Selection Outline"
             Name "SelectionOutline"
             Tags { "LightMode" = "UniversalForward" }
 
-            // Рисуем только задние грани: они выходят за силуэт модели и дают
-            // контур по её реальной форме, а не по ограничивающему боксу.
+            
+            
             Cull Front
             ZWrite Off
             ZTest LEqual
@@ -56,9 +56,9 @@ Shader "Radiation/Selection Outline"
                 float3 positionWS = TransformObjectToWorld(IN.positionOS.xyz);
                 float4 positionCS = TransformWorldToHClip(positionWS);
 
-                // Проецируем НОРМАЛЬ, а не матрицу VP, приведённую к float3x3.
-                // Предыдущий вариант искажал направление при перспективной камере:
-                // поэтому контур мог съезжать от излучателя или выглядеть ломаным.
+                
+                
+                
                 float3 normalWS = TransformObjectToWorldNormal(IN.normalOS);
                 float3 positionVS = TransformWorldToView(positionWS);
                 float3 normalVS = TransformWorldToViewDir(normalWS, true);
@@ -67,7 +67,7 @@ Shader "Radiation/Selection Outline"
                 if (directionLength > 1e-5)
                 {
                     direction /= directionLength;
-                    // Переводим толщину из пикселей в clip space.
+                    
                     float2 pixelToClip = 2.0 / _ScreenParams.xy;
                     positionCS.xy += direction * pixelToClip * _OutlineWidth * positionCS.w;
                 }

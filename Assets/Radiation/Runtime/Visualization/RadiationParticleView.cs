@@ -4,16 +4,16 @@ using UnityEngine.Rendering;
 
 namespace RadiationSimulation
 {
-    /// <summary>Draws the live simulation snapshot; individual particle prefabs need no active Renderer.</summary>
+    
     [DefaultExecutionOrder(100)]
     public sealed class RadiationParticleView : MonoBehaviour
     {
-        // Must match ParticleInstanced.shader and its platform instancing limit.
+        
         private const int BatchSize = 128;
         private static readonly int ColorId = Shader.PropertyToID("_ParticleColor");
         private readonly Dictionary<RadiationParticle, Mesh> prefabMeshes = new();
-        // Mesh bounds are immutable for a shared mesh. Cache the largest dimension
-        // once instead of reading bounds and calculating it for every particle.
+        
+        
         private readonly Dictionary<Mesh, MeshMetrics> meshMetrics = new();
         private readonly Dictionary<(Mesh mesh, int layer), Batch> batches = new();
 
@@ -61,8 +61,8 @@ namespace RadiationSimulation
             instance = this;
             DontDestroyOnLoad(gameObject);
             RadiationSimulationEvents.ParticleDespawned += OnParticleDespawned;
-            // Нативная проверка поддержки инстансинга постоянна в рамках сессии:
-            // кэшируем её, чтобы не вызывать SystemInfo на каждую частицу каждый кадр.
+            
+            
             supportsInstancing = SystemInfo.supportsInstancing;
             particleModels = Resources.Load<RadiationParticleModels>("ParticleModels");
             Shader shader = Resources.Load<Shader>("ParticleInstanced");
@@ -153,10 +153,10 @@ namespace RadiationSimulation
                 float alpha = particle.IntensityRatio;
                 if (alpha <= 0f) continue;
                 float size = Mathf.Lerp(source.MinParticleSize, source.MaxParticleSize, alpha);
-                // Keep the model's original appearance; only intensity controls opacity.
+                
                 Color color = new Color(.178257f, .906332f, .087915f, alpha);
-                // Mesh bounds are immutable at runtime; avoid a bounds lookup and
-                // three max operations for every visible particle every frame.
+                
+                
                 if (!meshMetrics.TryGetValue(mesh, out MeshMetrics metrics))
                 {
                     metrics = new MeshMetrics(mesh.bounds);

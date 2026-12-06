@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 namespace RadiationSimulation
 {
-    /// <summary>Configurable grid of physical dose-monitoring spheres.</summary>
+    
     public sealed class RadiationDosimeterField : MonoBehaviour, IGlobalInspectable
     {
         [SerializeField, Min(0.01f)] private float sphereSize = 0.18f;
@@ -40,8 +40,8 @@ namespace RadiationSimulation
         private const int BatchSize = 128;
         private float colorElapsed;
         private int colorFrames = 3;
-        // DrawMeshInstanced submissions are frame-local; cache the expensive
-        // per-dosimeter matrices/colors and rebuild them only when needed.
+        
+        
         private bool instancedVisualsDirty = true;
         private readonly List<Matrix4x4[]> cachedMatrices = new();
         private readonly List<Vector4[]> cachedColors = new();
@@ -223,8 +223,8 @@ namespace RadiationSimulation
                 if (renderers[i] != null) renderers[i].enabled = dosimeters[i] == selectedDosimeter;
         }
 
-        // The sandbox controller selects a physical dosimeter; leave its renderer
-        // enabled so SelectionHighlight can copy the original mesh and material.
+        
+        
         private void OnDosimeterSelection(RadiationDosimeter dosimeter, bool selected)
         {
             SetSelectedDosimeter(selected ? dosimeter : null);
@@ -257,8 +257,8 @@ namespace RadiationSimulation
                 instanceMaterial = null;
             }
             if (!instanceDefaultSpheres || !SystemInfo.supportsInstancing || dosimeterPrefab == null) return;
-            // The experimental opaque pass cannot reproduce translucent gradients.
-            // Preserve the original Renderer whenever alpha varies from fully opaque.
+            
+            
             if (doseGradient != null)
                 foreach (GradientAlphaKey key in doseGradient.alphaKeys)
                     if (key.alpha < 0.999f) return;
@@ -283,7 +283,7 @@ namespace RadiationSimulation
             if (collider != null) bounds = collider.bounds;
             else if (renderer != null) bounds = renderer.bounds;
             Vector3 worldCenter = transform.TransformPoint(gridCenter);
-            // The grid specifies X/Z only; the actual height depends on each model's geometry.
+            
             worldCenter.y = bounds.max.y;
             gridCenter = transform.InverseTransformPoint(worldCenter);
         }
@@ -322,8 +322,8 @@ namespace RadiationSimulation
 
         private static void PlaceOnFloor(Transform root, float floorHeight)
         {
-            // Align the lowest point of the actual model, not its pivot or a size slider.
-            // Ignore particle-trigger colliders: they may deliberately extend beyond the mesh.
+            
+            
             Renderer[] meshes = root.GetComponentsInChildren<Renderer>(true);
             float bottom = float.PositiveInfinity;
             foreach (Renderer mesh in meshes)
@@ -401,8 +401,8 @@ namespace RadiationSimulation
             if (useInstancedVisuals)
             {
                 if (valuesChanged) instancedVisualsDirty = true;
-                // DrawMeshInstanced is frame-local, so it must be submitted each
-                // frame; color/matrix preparation is still throttled below.
+                
+                
                 UpdateInstancedVisuals();
                 return;
             }
@@ -460,8 +460,8 @@ namespace RadiationSimulation
                 Color color = displayedColors[i];
                 if (dosimeter == selectedDosimeter)
                 {
-                    // SelectionHighlight reads the original renderer, so keep its
-                    // material and color alive while excluding it from the batch.
+                    
+                    
                     if (instancePropertyBlock == null) instancePropertyBlock = new MaterialPropertyBlock();
                     instancePropertyBlock.Clear();
                     renderer.GetPropertyBlock(instancePropertyBlock);
@@ -485,8 +485,8 @@ namespace RadiationSimulation
                 }
             }
             if (count != 0) cachedBatchCounts.Add(count);
-            // Keep the spare batch for reuse: exact multiples previously allocated
-            // and discarded three arrays on every color refresh.
+            
+            
             instancedVisualsDirty = false;
             for (int batch = 0; batch < cachedBatchCounts.Count; batch++)
                 DrawInstanceBatch(cachedBatchCounts[batch], cachedMatrices[batch], cachedColors[batch], cachedEmissions[batch], cachedBatchProperties[batch], true);
@@ -506,8 +506,8 @@ namespace RadiationSimulation
         private void DrawInstanceBatch(int count, Matrix4x4[] matrices, Vector4[] colors, Vector4[] emissions,
             MaterialPropertyBlock properties, bool refresh = false)
         {
-            // Property blocks persist between frames. Upload arrays only when
-            // colors change, not on every frame-local draw submission.
+            
+            
             if (refresh)
             {
                 properties.SetVectorArray(ColorId, colors);
@@ -535,8 +535,8 @@ namespace RadiationSimulation
                 Debug.LogError("Назначьте модель Dosimeter.prefab.", this);
                 return;
             }
-            // Slider edits reuse existing receivers instead of destroying the entire
-            // field (and its physics shapes) on every mouse movement.
+            
+            
             var reusable = new List<GameObject>(dosimeters.Count);
             bool reuse = !forceRecreate && builtPrefab == dosimeterPrefab;
             ClearReceivers();
@@ -563,9 +563,9 @@ namespace RadiationSimulation
             int count = Mathf.Min(maximumDosimeters, Mathf.Min(dosimeterCount, gridCount));
             Vector3 origin = gridCenter - new Vector3((xCount - 1) * spacing, 0f, (zCount - 1) * spacing) * .5f;
 
-            // Start filling the field at its centre instead of at the first
-            // corner of the full grid. This keeps a smaller dosimeter set
-            // centred on the object rather than clustering along one edge.
+            
+            
+            
             var cells = new List<Vector2Int>(gridCount);
             float centerX = (xCount - 1) * .5f;
             float centerZ = (zCount - 1) * .5f;
@@ -608,8 +608,8 @@ namespace RadiationSimulation
                 if (sphereMaterial != null && colorRenderer != null)
                     colorRenderer.sharedMaterial = sphereMaterial;
 
-                // The receiver and its collider stay on the instance root so particle
-                // intersections work even when only the visual mesh is nested.
+                
+                
                 if (go.GetComponent<Collider>() == null) go.AddComponent<SphereCollider>();
                 var d = go.GetComponent<RadiationDosimeter>();
                 if (d == null) d = go.AddComponent<RadiationDosimeter>();

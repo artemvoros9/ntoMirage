@@ -12,7 +12,7 @@ using UnityEngine.InputSystem;
 
 namespace RadiationSimulation
 {
-    /// <summary>Runtime sandbox UI, selection and XZ dragging. Deliberately self-contained.</summary>
+    
     public sealed class RadiationSandboxController : MonoBehaviour
     {
         private static readonly Color SelectionColor = new Color(0.15f, 0.9f, 1f, 0.95f);
@@ -22,7 +22,7 @@ namespace RadiationSimulation
         private ISelectionAware outlinedSelection;
         private IGlobalInspectable globalInspector;
         private IRadiationTelemetry telemetry;
-        // Camera navigation is intentionally disabled: all scenarios use a fixed view.
+        
         [SerializeField] private RadiationPrefabCatalog prefabCatalog;
         private bool dragging, paused, showPanel = true;
         private bool interactionCollidersReady;
@@ -36,11 +36,17 @@ namespace RadiationSimulation
         private Vector2 panelPosition = new Vector2(12f, 12f);
         private bool draggingPanel;
         private Vector2 panelDragOffset;
+        private bool resizingPanel;
+        private float resizeStartPointerX;
+        private float resizeStartWidth;
+        private float resizeStartLeft;
+        private bool resizingLeftEdge;
         [Header("Runtime menu layout")]
-        [SerializeField, Range(260f, 640f)] private float panelWidth = 340f;
+        [SerializeField, Range(260f, 900f)] private float panelWidth = 340f;
         private const float MinPanelWidth = 260f;
-        private const float MaxPanelWidth = 640f;
+        private const float MaxPanelWidth = 900f;
         private const float PanelHeaderHeight = 42f;
+        private const float PanelResizeGripWidth = 24f;
         private GUIStyle panelStyle, cardStyle, titleStyle, sectionStyle, labelStyle, mutedStyle;
         private GUIStyle buttonStyle, activeButtonStyle, sliderStyle, sliderThumbStyle, scrollbarStyle, scrollbarThumbStyle;
         private Texture2D panelBackgroundTex;
@@ -54,23 +60,24 @@ namespace RadiationSimulation
         private readonly FrameTiming[] frameTimings = new FrameTiming[1];
         private float sceneCountersTimer = 1f;
         private int sceneParticleCount, sceneColliderCount;
-        // Разрешение пересечений — дорогая операция (полный скан сцены). Оно
-        // выполняется сразу после собственных изменений Transform (overlapsDirty)
-        // и, как страховка от правок вне контроллера, периодически с частотой 2 Гц.
+        
+        
+        
         private bool overlapsDirty = true;
         private const float OverlapScanInterval = 0.5f;
         private float overlapScanTimer;
-        // Reuse these collections during periodic overlap scans to avoid GC spikes.
+        
         private readonly List<Transform> overlapRoots = new();
         private readonly HashSet<Transform> overlapSeen = new();
         private Camera cachedCamera;
         private static readonly List<Collider> FirstOverlapColliders = new();
         private static readonly List<Collider> SecondOverlapColliders = new();
+        private RadiationUiModuleToggle uiModuleToggle;
 
-        // Модель может состоять из нескольких объектов: например, у критического
-        // объекта излучатель лежит дочерним узлом. Выбор хранит всю группу
-        // компонентов модели, чтобы клик по родителю открывал меню дочернего
-        // излучателя, а клик по дочернему узлу — функции родителя.
+        
+        
+        
+        
         private Transform selectionRoot;
         private readonly List<Component> selectionGroup = new();
         private readonly List<string> selectionTabLabels = new();
@@ -80,10 +87,10 @@ namespace RadiationSimulation
         private int focusedComponentIndex;
         private int burstAmount = 10;
         private bool showParticleList;
-        // Переключение карточек меняет структуру IMGUI. Применяем его только на
-        // следующем проходе OnGUI, иначе Layout и Repaint расходятся и Unity
-        // пишет "GUILayout mismatch". Компонент запоминаем ссылкой: порядок в
-        // selectionGroup после сортировки не совпадает с порядком кликов.
+        
+        
+        
+        
         private Component pendingFocusComponent;
         private const int PendingStateNone = -1, PendingStateHide = 0, PendingStateShow = 1;
         private int pendingParticleListState = PendingStateNone;
@@ -98,6 +105,9 @@ namespace RadiationSimulation
                 return;
             }
             instance = this;
+            uiModuleToggle = GetComponent<RadiationUiModuleToggle>();
+            if (uiModuleToggle == null) uiModuleToggle = gameObject.AddComponent<RadiationUiModuleToggle>();
+            uiModuleToggle.Initialize(this);
             if (prefabCatalog == null)
                 prefabCatalog = Resources.Load<RadiationPrefabCatalog>(RadiationPrefabCatalog.ResourcePath);
             ReportCatalogProblems();
@@ -119,8 +129,23 @@ namespace RadiationSimulation
             ClearGuiTextures();
         }
 
+        private void OnEnable()
+        {
+            
+            
+            showPanel = true;
+            interactionCollidersReady = false;
+            sceneCountersTimer = 1f;
+        }
+
         private void OnDisable()
         {
+            
+            
+            dragging = false;
+            draggingPanel = false;
+            resizingPanel = false;
+            CancelPlacement();
             ClearSelection();
             if (!paused) return;
             paused = false;
@@ -172,8 +197,8 @@ namespace RadiationSimulation
             if (sceneCountersTimer >= .5f)
             {
                 sceneParticleCount = (telemetry ??= RadiationParticleSimulation.Telemetry).ActiveParticleCount;
-                // Collider counts are diagnostic-only; avoid a full-scene search in
-                // the UI update path. The simulation already tracks active emitters.
+                
+                
                 sceneColliderCount = 0;
                 sceneCountersTimer = 0f;
             }
@@ -182,10 +207,10 @@ namespace RadiationSimulation
             HandlePanelDragging();
             EnsureInteractionColliders();
             HandleSelectionAndDragging();
-            // Не оставляем модели пересекающимися после прямой правки Transform,
-            // поворота, изменения масштаба или появления в сцене. Полный скан сцены
-            // запускается сразу после собственного изменения (overlapsDirty) либо
-            // периодически (страховка от правок в инспекторе во время Play Mode).
+            
+            
+            
+            
             overlapScanTimer += dt;
             if (overlapsDirty || overlapScanTimer >= OverlapScanInterval)
             {
@@ -195,7 +220,7 @@ namespace RadiationSimulation
             }
         }
 
-        /// <summary>Пересекается ли выбранная модель с другой моделью сцены.</summary>
+        
         public static bool HasExternalOverlap(Transform movingRoot)
         {
             if (movingRoot == null || ModelOverlapGuard.IsDosimeterFieldSensor(movingRoot)) return false;
@@ -215,7 +240,7 @@ namespace RadiationSimulation
         {
             direction = Vector3.zero;
             distance = 0f;
-            // The list overload avoids allocating arrays for every pair of models.
+            
             moving.GetComponentsInChildren(true, FirstOverlapColliders);
             other.GetComponentsInChildren(true, SecondOverlapColliders);
             foreach (Collider first in FirstOverlapColliders)
@@ -224,7 +249,7 @@ namespace RadiationSimulation
                 foreach (Collider second in SecondOverlapColliders)
                 {
                     if (second == null || !second.enabled || !second.gameObject.activeInHierarchy || second.isTrigger) continue;
-                    // Reject distant pairs before the more expensive narrow-phase query.
+                    
                     if (!first.bounds.Intersects(second.bounds)) continue;
                     if (!TryGetSeparation(first, second, out Vector3 axis, out float depth) || depth <= 0.0001f) continue;
                     if (depth <= distance) continue;
@@ -237,8 +262,8 @@ namespace RadiationSimulation
 
         private static bool TryGetSeparation(Collider first, Collider second, out Vector3 direction, out float distance)
         {
-            // ComputePenetration не поддерживает невыпуклый MeshCollider. Для него
-            // пользуемся Bounds; это также улавливает полное вложение коллайдера.
+            
+            
             bool convex = (first is not MeshCollider aMesh || aMesh.convex) &&
                           (second is not MeshCollider bMesh || bMesh.convex);
             if (convex && Physics.ComputePenetration(first, first.transform.position, first.transform.rotation,
@@ -319,9 +344,9 @@ namespace RadiationSimulation
                     marker.AddComponent<RadiationInteractionHandle>();
                     marker.AddComponent<BoxCollider>().isTrigger = true;
                     marker.transform.SetParent(component.transform, false);
-                    // Держим постоянный МИРОВОЙ размер .35, иначе при большом масштабе
-                    // родителя невидимый коллайдер разрастается и перехватывает клики
-                    // по всей сцене.
+                    
+                    
+                    
                     Vector3 lossy = component.transform.lossyScale;
                     marker.transform.localScale = new Vector3(
                         .35f / Mathf.Max(.0001f, Mathf.Abs(lossy.x)),
@@ -415,8 +440,8 @@ namespace RadiationSimulation
         {
 #if ENABLE_INPUT_SYSTEM
             if (Mouse.current == null) return 0f;
-            // Input System versions/devices may report either wheel ticks (1) or
-            // legacy-style units (120). Normalize both to a single tick value.
+            
+            
             float value = Mouse.current.scroll.ReadValue().y;
             return Mathf.Abs(value) > 10f ? value / 120f : value;
 #else
@@ -426,9 +451,9 @@ namespace RadiationSimulation
 
         private void HandleSelectionAndDragging()
         {
-            // Отпускание мыши всегда завершает перетаскивание, даже если курсор
-            // оказался над панелью UI. Раньше ранний выход по панели оставлял
-            // dragging == true и объект продолжал ехать за курсором.
+            
+            
+            
             if (!PointerHeld() || !Application.isFocused)
             {
                 dragging = false;
@@ -439,9 +464,9 @@ namespace RadiationSimulation
                 dragging = false;
                 return;
             }
-            // IMGUI does not create an EventSystem pointer event. Use the actual panel rectangle,
-            // otherwise a click on the panel can steal the drag state or block world selection.
-            if (PointerOverPanel()) return;
+            
+            
+            if (resizingPanel || draggingPanel || PointerOverPanel()) return;
             if (PointerDown())
             {
                 Camera cam = GetActiveCamera();
@@ -460,7 +485,7 @@ namespace RadiationSimulation
                 Component candidate = PickSelectable(ray);
                 if (candidate == null)
                 {
-                    // Клик по пустому месту снимает выбор.
+                    
                     ClearSelection();
                     return;
                 }
@@ -488,10 +513,10 @@ namespace RadiationSimulation
                 Vector3 previousPosition = movementTransform.position;
                 movementTransform.position = new Vector3(p.x, height, p.z);
                 Physics.SyncTransforms();
-                // Проверяем уже установленную позицию. Если объект полностью
-                // оказался внутри другого объекта, ComputePenetration может не
-                // вернуть результат для невыпуклого MeshCollider, поэтому
-                // HasExternalOverlap дополнительно сравнивает Bounds.
+                
+                
+                
+                
                 if (HasExternalOverlap(movementTransform))
                 {
                     movementTransform.position = previousPosition;
@@ -500,12 +525,12 @@ namespace RadiationSimulation
             }
         }
 
-        /// <summary>
-        /// Размещает выбранную в меню модель в точке экрана. Единственный путь
-        /// создания объектов: его используют и клик по сцене, и тесты.
-        /// Возвращает false, если объект не создан; причина попадает в message,
-        /// а режим размещения остаётся активным, чтобы можно было кликнуть ещё раз.
-        /// </summary>
+        
+        
+        
+        
+        
+        
         public bool TryPlaceAt(Camera camera, Vector2 screenPosition, out GameObject placed, out string message)
         {
             placed = null;
@@ -539,8 +564,8 @@ namespace RadiationSimulation
             }
             catch (Exception exception)
             {
-                // Битая ссылка каталога кидает MissingReferenceException при
-                // обращении к transform. Логируем причину и не роняем Update.
+                
+                
                 Debug.LogError($"Не удалось создать «{LabelOf(kind)}» из каталога префабов: {exception.Message}", this);
                 message = CatalogProblemMessage(kind);
                 return false;
@@ -558,8 +583,8 @@ namespace RadiationSimulation
                 return false;
             }
 
-            // Ставим модель на поверхность: Instantiate даёт центр префаба,
-            // из-за чего половина объекта уходила под пол.
+            
+            
             Physics.SyncTransforms();
             instance.transform.position = RestOnSurface(instance, surfacePoint);
             Physics.SyncTransforms();
@@ -600,11 +625,11 @@ namespace RadiationSimulation
                 : $"Модель «{LabelOf(kind)}» не назначена в каталоге префабов.";
         }
 
-        /// <summary>
-        /// Каталог префабов — единственный источник моделей меню размещения.
-        /// Раньше битая ссылка в нём приводила только к молчаливому отказу или
-        /// исключению при клике, поэтому о проблеме сообщаем сразу при старте.
-        /// </summary>
+        
+        
+        
+        
+        
         private void ReportCatalogProblems()
         {
             if (prefabCatalog == null)
@@ -623,10 +648,10 @@ namespace RadiationSimulation
             Debug.LogError(catalogProblem + " Откройте Tools → Radiation → Repair Prefab Catalog.", this);
         }
 
-        /// <summary>
-        /// Точка поверхности под курсором. Датчики поля дозиметров пропускаются:
-        /// иначе клик по полу внутри поля ставил объект на верх шара.
-        /// </summary>
+        
+        
+        
+        
         private static bool TryFindPlacementPoint(Camera camera, Vector2 screenPosition, out Vector3 point)
         {
             point = Vector3.zero;
@@ -643,8 +668,8 @@ namespace RadiationSimulation
                     return true;
                 }
             }
-            // В части сценариев пола нет вовсе. Проекция клика на плоскость XZ
-            // сохраняет работоспособность размещения вместо молчаливого отказа.
+            
+            
             Plane placementPlane = new Plane(Vector3.up, Vector3.zero);
             if (!placementPlane.Raycast(ray, out float distance)) return false;
             point = ray.GetPoint(distance);
@@ -688,10 +713,10 @@ namespace RadiationSimulation
             for (int i = 0; i < hits.Length; i++)
             {
                 if (hits[i].collider == null) continue;
-                // Модель излучателя состоит из мешей, а сам RadiationSource лежит
-                // рядом с ними внутри той же модели. Поэтому ищем источник в корне
-                // модели, а не только среди родителей коллайдера: иначе клик по
-                // модели выбирал случайный компонент (барьер/зеркало).
+                
+                
+                
+                
                 Component source = FindSourceInModel(hits[i].collider.transform);
                 if (source != null) return source;
                 Component candidate = FindSelectable(hits[i].collider);
@@ -716,16 +741,16 @@ namespace RadiationSimulation
         private static Transform GetMovementTransform(Component candidate)
         {
             if (candidate == null) return null;
-            // Дочерний компонент может явно передать корневой объект для перемещения.
-            // Это позволяет выбирать RadiationMagnet внутри модели, но двигать всю модель.
+            
+            
             if (candidate is IMovementTargetProvider provider && provider.MovementTarget != null)
                 return provider.MovementTarget;
             Transform start = candidate.transform;
             Transform root = start;
             Transform parent = start.parent;
-            // Поднимаемся до корня модели излучателя, но не в общий контейнер
-            // сцены: если в родителе лежат дозиметры, магниты и т.п., движение
-            // ограничивается самим объектом, чтобы не утащить всю сцену.
+            
+            
+            
             while (parent != null && IsModelRoot(parent))
             {
                 root = parent;
@@ -747,7 +772,18 @@ namespace RadiationSimulation
             return emitters <= 1;
         }
 
-        private float PanelWidth => Mathf.Clamp(panelWidth, MinPanelWidth, MaxPanelWidth);
+        private float PanelMaxWidth => Mathf.Min(MaxPanelWidth, Mathf.Max(1f, Screen.width));
+        private float PanelMinWidth => Mathf.Min(MinPanelWidth, PanelMaxWidth);
+        private float PanelWidth => Mathf.Clamp(panelWidth, PanelMinWidth, PanelMaxWidth);
+
+        private Rect PanelResizeGrip(bool left)
+        {
+            Rect panel = PanelRect;
+            
+            
+            return new Rect(left ? panel.xMin - PanelResizeGripWidth : panel.xMax,
+                panel.y, PanelResizeGripWidth, panel.height);
+        }
         private float PanelHeight => Mathf.Min(Screen.height, Mathf.Max(120f, Mathf.Min(600f, Screen.height - 24f)));
 
         private Rect PanelRect => new Rect(panelPosition.x, panelPosition.y, PanelWidth, PanelHeight);
@@ -768,10 +804,36 @@ namespace RadiationSimulation
             if (!PointerHeld() || !Application.isFocused)
             {
                 draggingPanel = false;
+                resizingPanel = false;
                 return;
             }
             Vector2 pointer = GuiPointerPosition();
-            // Перетаскивание начинается только с заголовка, но не с кнопки «Скрыть».
+            if (PointerDown() && showPanel)
+            {
+                
+                bool onLeft = PanelResizeGrip(true).Contains(pointer);
+                bool onRight = PanelResizeGrip(false).Contains(pointer);
+                if (onLeft || onRight)
+                {
+                    resizingPanel = true;
+                    resizingLeftEdge = onLeft;
+                    resizeStartPointerX = pointer.x;
+                    resizeStartWidth = PanelWidth;
+                    resizeStartLeft = panelPosition.x;
+                    draggingPanel = false;
+                }
+            }
+            if (resizingPanel)
+            {
+                float delta = pointer.x - resizeStartPointerX;
+                float newWidth = Mathf.Clamp(resizeStartWidth + (resizingLeftEdge ? -delta : delta), PanelMinWidth, PanelMaxWidth);
+                panelWidth = newWidth;
+                float fixedRight = resizeStartLeft + resizeStartWidth;
+                panelWidth = Mathf.Min(newWidth, resizingLeftEdge ? fixedRight : Screen.width - resizeStartLeft);
+                panelPosition.x = resizingLeftEdge ? fixedRight - panelWidth : resizeStartLeft;
+                return;
+            }
+            
             if (PointerDown() && showPanel &&
                 new Rect(panelPosition.x, panelPosition.y, PanelWidth - 92f, PanelHeaderHeight).Contains(pointer))
             {
@@ -785,11 +847,28 @@ namespace RadiationSimulation
             }
         }
 
+        private void DrawPanelResizeGrips()
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            Vector2 pointer = GuiPointerPosition();
+            Color previousColor = GUI.color;
+            for (int side = 0; side < 2; side++)
+            {
+                bool left = side == 0;
+                Rect grip = PanelResizeGrip(left);
+                bool active = resizingPanel ? resizingLeftEdge == left : grip.Contains(pointer);
+                GUI.color = active ? SelectionColor : new Color(0.35f, 0.7f, 0.8f, 0.45f);
+                GUI.DrawTexture(new Rect(grip.center.x - 3f, grip.center.y - 34f, 6f, 68f), Texture2D.whiteTexture);
+            }
+            GUI.color = previousColor;
+        }
+
         private bool PointerOverPanel()
         {
             Vector2 pointer = GuiPointerPosition();
-            return showPanel ? PanelRect.Contains(pointer) :
-                new Rect(panelPosition.x, panelPosition.y, 120f, 28f).Contains(pointer);
+            return showPanel
+                ? PanelRect.Contains(pointer) || PanelResizeGrip(true).Contains(pointer) || PanelResizeGrip(false).Contains(pointer)
+                : new Rect(panelPosition.x, panelPosition.y, 120f, 28f).Contains(pointer);
         }
 
         private Camera GetActiveCamera()
@@ -884,12 +963,12 @@ namespace RadiationSimulation
             RefreshSelectionMarker();
         }
 
-        /// <summary>
-        /// Собирает все компоненты модели: сам узел, его родительскую модель и
-        /// вложенные узлы. Благодаря этому один клик даёт доступ и к функциям
-        /// родителя (например CriticalRadiationObject), и к меню частиц
-        /// дочернего излучателя.
-        /// </summary>
+        
+        
+        
+        
+        
+        
         private void BuildSelectionGroup(Component clicked)
         {
             selectionGroup.Clear();
@@ -972,12 +1051,12 @@ namespace RadiationSimulation
             selectionMarker = SelectionHighlight.Create(target.gameObject, SelectionColor);
         }
 
-        /// <summary>
-        /// Отложенная смена структуры инспектора. Кнопки GUILayout не могут
-        /// менять состав карточек внутри того же прохода OnGUI: Layout и Repaint
-        /// разойдутся и Unity напишет "GUILayout mismatch". Поэтому запрос
-        /// копится, а применяется в начале следующего прохода.
-        /// </summary>
+        
+        
+        
+        
+        
+        
         private void QueueFocusedComponent(Component component)
         {
             if (component == null) return;
@@ -999,8 +1078,8 @@ namespace RadiationSimulation
             pendingFocusComponent = null;
             if (target != null)
             {
-                // Ищем перебором: обычный IndexOf использует Equals, а у уничтоженных
-                // UnityEngine.Object нужна перегрузка оператора ==.
+                
+                
                 for (int i = 0; i < selectionGroup.Count; i++)
                 {
                     if (selectionGroup[i] != target) continue;
@@ -1031,6 +1110,13 @@ namespace RadiationSimulation
                 return;
             }
 
+            
+            Vector2 pointer = GuiPointerPosition();
+            if (resizingPanel || PanelResizeGrip(true).Contains(pointer) || PanelResizeGrip(false).Contains(pointer))
+            {
+                Event e = Event.current;
+                if (e.isMouse && e.button == 0) e.Use();
+            }
             GUILayout.BeginArea(PanelRect, panelStyle);
             GUILayout.BeginHorizontal();
             GUILayout.Label("RADIATION SANDBOX", titleStyle);
@@ -1038,14 +1124,6 @@ namespace RadiationSimulation
             if (GUILayout.Button("Скрыть", buttonStyle, GUILayout.Width(72f))) showPanel = false;
             GUILayout.EndHorizontal();
             GUILayout.Label("Сцена: " + SceneManager.GetActiveScene().name, mutedStyle);
-            GUILayout.Space(4);
-            float newPanelWidth = DrawSlider($"Ширина меню: {PanelWidth:0} px", PanelWidth, MinPanelWidth, MaxPanelWidth,
-                "Изменяет ширину панели меню.");
-            if (!Mathf.Approximately(newPanelWidth, panelWidth))
-            {
-                panelWidth = Mathf.Clamp(newPanelWidth, MinPanelWidth, MaxPanelWidth);
-                panelPosition.x = Mathf.Clamp(panelPosition.x, 0f, Mathf.Max(0f, Screen.width - PanelWidth));
-            }
             GUILayout.Space(4);
 
             GUIStyle prevThumb = GUI.skin.verticalScrollbarThumb;
@@ -1096,6 +1174,7 @@ namespace RadiationSimulation
             GUILayout.EndScrollView();
             GUI.skin.verticalScrollbarThumb = prevThumb;
             GUILayout.EndArea();
+            DrawPanelResizeGrips();
         }
 
         private float DrawSlider(string title, float value, float minimum, float maximum, string description)
@@ -1113,8 +1192,8 @@ namespace RadiationSimulation
             if (catalogProblem != null)
                 GUILayout.Label(catalogProblem + " Tools → Radiation → Repair Prefab Catalog.", mutedStyle);
             GUILayout.Label("Выберите тип и кликните по сцене для размещения.", mutedStyle);
-            // Кнопки раскладываются по две в ряд: подписи моделей длиннее одной
-            // шестой части панели и в общем ряду обрезались.
+            
+            
             for (int row = 0; row < MenuKinds.Length; row += PlacementButtonsPerRow)
             {
                 GUILayout.BeginHorizontal();
@@ -1138,11 +1217,11 @@ namespace RadiationSimulation
 
         public enum PlacementKind { None, OpaqueBarrier, Lead, Mirror, Magnet, Dosimeter, Source, LeadWall }
 
-        /// <summary>
-        /// Виды размещения в порядке кнопок меню «ДОБАВИТЬ ОБЪЕКТ». Массив общий
-        /// с каталогом префабов, поэтому описание нехватки моделей всегда
-        /// совпадает с составом меню.
-        /// </summary>
+        
+        
+        
+        
+        
         public static readonly PlacementKind[] MenuKinds =
         {
             PlacementKind.OpaqueBarrier,
@@ -1159,10 +1238,10 @@ namespace RadiationSimulation
         private PlacementKind placementKind;
         private string placementStatus, catalogProblem;
 
-        /// <summary>Подпись вида размещения: одна и та же на кнопке, в подсказке и в статусе.</summary>
+        
         public static string LabelOf(PlacementKind kind) => kind switch
         {
-            PlacementKind.OpaqueBarrier => "wall welk",
+            PlacementKind.OpaqueBarrier => "бетоная стена",
             PlacementKind.LeadWall => "Свинцовая стена",
             PlacementKind.Lead => "Арматура",
             PlacementKind.Mirror => "Зеркало",
@@ -1174,10 +1253,10 @@ namespace RadiationSimulation
 
         private GUIStyle KindButtonStyle(PlacementKind kind) => placementKind == kind ? activeButtonStyle : buttonStyle;
 
-        /// <summary>Вид, выбранный для размещения; <see cref="PlacementKind.None"/> — режим выключен.</summary>
+        
         public PlacementKind ActivePlacementKind => placementKind;
 
-        /// <summary>Включает режим размещения выбранного вида (кнопки меню и тесты).</summary>
+        
         public void BeginPlacement(PlacementKind kind)
         {
             placementKind = kind;
@@ -1256,9 +1335,9 @@ namespace RadiationSimulation
             if (selectionGroup.Count > 1)
                 GUILayout.Label($"Модель содержит компонентов: {selectionGroup.Count}. Функции родителя и дочерних узлов собраны ниже.", mutedStyle);
 
-            // Инспектор работает с тем же Transform, что и перетаскивание,
-            // иначе высота/поворот/размер менялись у дочернего компонента,
-            // а мышью двигалась вся модель.
+            
+            
+            
             Transform target = GetMovementTransform(selectedObject);
             if (target == null)
             {
@@ -1322,16 +1401,16 @@ namespace RadiationSimulation
         {
             float newHeight = DrawSlider($"Высота: {height:0.00}", height, -10f, 10f,
                 "Перемещает выбранную модель вверх или вниз по мировой оси Y.");
-            // Применяем только при реальном изменении: раньше позиция и поворот
-            // перезаписывались каждый кадр, и при выборе дочернего объекта внутри
-            // модели с малым масштабом модель уезжала из вида.
+            
+            
+            
             if (!Mathf.Approximately(newHeight, height))
             {
-                // Высота — тоже перемещение, поэтому модель не должна уйти внутрь
-                // другой модели. Скольжение по X/Z здесь выключено: ползунок
-                // двигает объект только по вертикали, боковой сдвиг был бы
-                // неожиданным. height берём из фактической позиции, иначе
-                // ползунок показывал бы высоту, которую модель не заняла.
+                
+                
+                
+                
+                
                 Vector3 p = target.position;
                 ModelOverlapGuard.TryMove(target.gameObject, new Vector3(p.x, newHeight, p.z), false, out Vector3 applied);
                 height = applied.y;
@@ -1363,7 +1442,7 @@ namespace RadiationSimulation
             }
         }
 
-        /// <summary>Переключатель между компонентами одной модели: родитель ↔ дочерний излучатель.</summary>
+        
         private void DrawComponentTabs()
         {
             if (selectionGroup.Count <= 1) return;
@@ -1440,7 +1519,7 @@ namespace RadiationSimulation
 
         private void EnsureStyles()
         {
-            // не сносится при смене сцены
+            
             if (panelStyle != null && panelBackgroundTex != null) return;
             ClearGuiTextures();
 
@@ -1489,7 +1568,7 @@ namespace RadiationSimulation
                 fontSize = 11,
                 normal = { textColor = new Color(0.65f, 0.74f, 0.84f, 1f) }
             };
-            // У текста нет интерактивной подсветки; hover оставляем только кнопкам и ползункам.
+            
             DisableTextHighlight(titleStyle);
             DisableTextHighlight(sectionStyle);
             DisableTextHighlight(labelStyle);
@@ -1635,7 +1714,7 @@ namespace RadiationSimulation
         }
     }
 
-    /// <summary>Creates a useful default showcase when a scene has radiation sources but no configured field.</summary>
+    
     public static class RadiationFeatureBootstrap
     {
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]

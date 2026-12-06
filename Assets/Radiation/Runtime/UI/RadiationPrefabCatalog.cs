@@ -2,19 +2,19 @@ using UnityEngine;
 
 namespace RadiationSimulation
 {
-    /// <summary>
-    /// Authoritative prefab references used by the runtime placement UI.
-    /// Сами ссылки должны указывать на префабы (GameObject). Ссылка типа
-    /// "Prefab" в поле GameObject Unity считает несовпадением типов: в редакторе
-    /// она превращается в объект-призрак (любое обращение к нему кидает
-    /// MissingReferenceException), а в сборке — в обычный null. Поэтому такие
-    /// ссылки проверяются через <see cref="IsUsable"/>, а не только через
-    /// сравнение с null.
-    /// </summary>
+    
+    
+    
+    
+    
+    
+    
+    
+    
     [CreateAssetMenu(menuName = "Radiation/Prefab Catalog", fileName = "RadiationPrefabCatalog")]
     public sealed class RadiationPrefabCatalog : ScriptableObject
     {
-        /// <summary>Имя ресурса: файл лежит в Assets/Resources/RadiationPrefabCatalog.asset.</summary>
+        
         public const string ResourcePath = "RadiationPrefabCatalog";
 
         public GameObject barrier;
@@ -46,7 +46,7 @@ namespace RadiationSimulation
             _ => null
         };
 
-        /// <summary>Присваивает модель для вида размещения (используется редактором и тестами).</summary>
+        
         public void Set(RadiationSandboxController.PlacementKind kind, GameObject prefab)
         {
             switch (kind)
@@ -61,10 +61,10 @@ namespace RadiationSimulation
             }
         }
 
-        /// <summary>
-        /// Перечисляет виды размещения без рабочей модели: "Зеркало, Магнит".
-        /// null означает, что каталог настроен полностью.
-        /// </summary>
+        
+        
+        
+        
         public string DescribeMissing()
         {
             string missing = null;
@@ -77,11 +77,11 @@ namespace RadiationSimulation
             return missing;
         }
 
-        /// <summary>
-        /// Проверяет, что ссылка пригодна для Instantiate. Обычное сравнение с null
-        /// не годится: объект-призрак из битой сериализации не равен null, но любое
-        /// обращение к его transform кидает MissingReferenceException.
-        /// </summary>
+        
+        
+        
+        
+        
         public static bool IsUsable(GameObject prefab)
         {
             if (ReferenceEquals(prefab, null) || prefab == null) return false;

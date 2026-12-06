@@ -7,7 +7,7 @@ using UnityEngine.SceneManagement;
 
 namespace RadiationSimulation
 {
-    /// <summary>События ядра. Подписчики (визуализация, UI) необязательны: ядро работает без них.</summary>
+    
     public static class RadiationSimulationEvents
     {
         public static event Action<RadiationParticle> ParticleSpawned;
@@ -19,12 +19,12 @@ namespace RadiationSimulation
         internal static void RaiseCriticalObjectActivated(CriticalRadiationObject critical) => CriticalObjectActivated?.Invoke(critical);
     }
 
-    /// <summary>
-    /// Единый цикл физики частиц. Вместо тысяч отдельных FixedUpdate один
-    /// менеджер раз за физический шаг синхронизирует трансформы и проходит по
-    /// плотному списку активных частиц. Каждая частица по-прежнему отдельный
-    /// объект со своим вектором скорости и столкновениями.
-    /// </summary>
+    
+    
+    
+    
+    
+    
     [DefaultExecutionOrder(-50)]
     [AddComponentMenu("")]
     public sealed class RadiationParticleSimulation : MonoBehaviour, IRadiationTelemetry
@@ -125,7 +125,7 @@ namespace RadiationSimulation
             }
         }
 
-        /// <summary>Телеметрия для UI через интерфейс.</summary>
+        
         public static IRadiationTelemetry Telemetry => EnsureInstance();
 
         public static IReadOnlyList<RadiationParticle> ActiveParticles => Active;
@@ -195,14 +195,14 @@ namespace RadiationSimulation
 
         private void LateUpdate()
         {
-            // Если пользователь сдвинул преграду в Update (в том числе на паузе
-            // или между тиками FixedUpdate), применяем перехват до отрисовки
-            // RadiationParticleView (DefaultExecutionOrder 100), чтобы частицы не
-            // проскакивали за свинцовую стену даже на один кадр.
+            
+            
+            
+            
             SweepMovedBarriers(syncTransformsIfNeeded: true);
         }
 
-        /// <summary>Один физический шаг всех частиц. Публичный для пошаговой отладки.</summary>
+        
         public static void Step(float deltaTime)
         {
             if (Active.Count == 0 || deltaTime <= 0f)
@@ -215,13 +215,13 @@ namespace RadiationSimulation
 
             using var scope = StepMarker.Auto();
             StepWatch.Restart();
-            // Walls may have moved in Update: synchronize once per step,
-            // rather than once per particle.
+            
+            
             Physics.SyncTransforms();
             SweepMovedBarriers(syncTransformsIfNeeded: false);
             int substeps = 0;
-            // Обход с конца: удаление частицы переставляет на её место последнюю,
-            // которая уже обработана на этом шаге.
+            
+            
             for (int i = Active.Count - 1; i >= 0; i--)
             {
                 if (i >= Active.Count) continue;
@@ -326,8 +326,8 @@ namespace RadiationSimulation
                 {
                     Bounds swept = tracked.PreviousBounds;
                     swept.Encapsulate(currBounds);
-                    // Если преграда поворачивалась или масштабировалась, углы
-                    // описывают дугу за пределами линейного объединения двух AABB.
+                    
+                    
                     if (!SameLinearBasis(tracked.PreviousLocalToWorld, currL2W))
                     {
                         float margin = 0.5f * Mathf.Max(tracked.PreviousBounds.extents.magnitude, currBounds.extents.magnitude);
@@ -370,10 +370,10 @@ namespace RadiationSimulation
         }
     }
 
-    /// <summary>
-    /// Кэш «коллайдер → интерфейс взаимодействия». Убирает GetComponent из
-    /// горячего цикла частиц. Сбрасывается при загрузке сцены.
-    /// </summary>
+    
+    
+    
+    
     public static class RadiationColliderCache
     {
         public struct Entry
@@ -395,7 +395,7 @@ namespace RadiationSimulation
 
         private static void OnSceneLoaded(Scene scene, LoadSceneMode mode) => Map.Clear();
 
-        /// <summary>Сбросить кэш (после добавления/удаления компонентов взаимодействия в рантайме).</summary>
+        
         public static void Invalidate() => Map.Clear();
 
         public static void Invalidate(Collider collider)
@@ -420,8 +420,8 @@ namespace RadiationSimulation
                 entry.Ignored = true;
                 return entry;
             }
-            // Ближайший по иерархии компонент определяет поведение коллайдера:
-            // дочерний коллайдер модели наследует интерфейс корня модели.
+            
+            
             for (Transform t = collider.transform; t != null; t = t.parent)
             {
                 if (t.GetComponent(typeof(IRadiationVolume)) is IRadiationVolume volume)
