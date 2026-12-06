@@ -11,7 +11,7 @@ namespace RadiationSimulation
     public sealed class RadiationUiModuleToggle : MonoBehaviour
     {
         private RadiationSandboxController controller;
-        public bool UiEnabled => controller != null && controller.isActiveAndEnabled;
+        public bool UiEnabled => controller != null && controller.UiVisible;
 
         public void Initialize(RadiationSandboxController target) => controller = target;
 
@@ -45,7 +45,7 @@ namespace RadiationSimulation
         public void SetUiEnabled(bool enabled)
         {
             if (controller == null) return;
-            controller.enabled = enabled;
+            controller.SetUiVisible(enabled);
             Debug.Log($"[UI Module] {(enabled ? "enabled" : "disabled")}; simulation continues. F2 toggles UI.", this);
         }
     }

@@ -25,6 +25,7 @@ namespace RadiationSimulation
         
         [SerializeField] private RadiationPrefabCatalog prefabCatalog;
         private bool dragging, paused, showPanel = true;
+        private bool uiVisible = true;
         private bool interactionCollidersReady;
         private bool cameraInitialized;
         private Vector3 cameraPivot;
@@ -96,6 +97,31 @@ namespace RadiationSimulation
         private int pendingParticleListState = PendingStateNone;
 
         public Component SelectedObject => selectedObject;
+        public bool UiVisible => uiVisible;
+
+        public void SetUiVisible(bool visible)
+        {
+            uiVisible = visible;
+            showPanel = visible;
+            if (visible)
+            {
+                showPanel = true;
+                return;
+            }
+
+            dragging = false;
+            draggingPanel = false;
+            resizingPanel = false;
+            CancelPlacement();
+            ClearSelection();
+            if (paused)
+            {
+                paused = false;
+                Time.timeScale = simulationSpeed;
+            }
+            GUIUtility.hotControl = 0;
+            GUIUtility.keyboardControl = 0;
+        }
 
         private void Awake()
         {
@@ -202,9 +228,9 @@ namespace RadiationSimulation
                 sceneColliderCount = 0;
                 sceneCountersTimer = 0f;
             }
-            if (KeyTogglePanel()) showPanel = !showPanel;
+            if (uiVisible && KeyTogglePanel()) showPanel = !showPanel;
             if (placementKind != PlacementKind.None && PlacementCancelPressed()) CancelPlacement();
-            HandlePanelDragging();
+            if (uiVisible) HandlePanelDragging();
             EnsureInteractionColliders();
             HandleSelectionAndDragging();
             
@@ -466,7 +492,7 @@ namespace RadiationSimulation
             }
             
             
-            if (resizingPanel || draggingPanel || PointerOverPanel()) return;
+            if (uiVisible && (resizingPanel || draggingPanel || PointerOverPanel())) return;
             if (PointerDown())
             {
                 Camera cam = GetActiveCamera();
@@ -874,11 +900,19 @@ namespace RadiationSimulation
         private Camera GetActiveCamera()
         {
             Camera cam = Camera.main;
-            if (cam != null && cam.isActiveAndEnabled) return cachedCamera = cam;
-            if (cachedCamera != null && cachedCamera.isActiveAndEnabled) return cachedCamera;
+            if (IsInteractionCamera(cam)) return cachedCamera = cam;
+            if (IsInteractionCamera(cachedCamera)) return cachedCamera;
             foreach (var candidate in FindObjectsByType<Camera>())
-                if (candidate.isActiveAndEnabled) return cachedCamera = candidate;
+                if (IsInteractionCamera(candidate)) return cachedCamera = candidate;
             return cachedCamera = null;
+        }
+
+        // Mirror prefabs contain an enabled camera that renders to a RenderTexture.
+        // It must not become the input camera when the scene is reloaded: otherwise
+        // screen rays are projected from inside the mirror and object dragging stops.
+        private static bool IsInteractionCamera(Camera camera)
+        {
+            return camera != null && camera.isActiveAndEnabled && camera.targetTexture == null;
         }
 
         private static Component FindSelectable(Collider collider)
@@ -1098,6 +1132,7 @@ namespace RadiationSimulation
 
         private void OnGUI()
         {
+            if (!uiVisible) return;
             ApplyPendingInspectorState();
             EnsureStyles();
             GUI.color = Color.white;

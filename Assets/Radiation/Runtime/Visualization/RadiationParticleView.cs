@@ -60,6 +60,7 @@ namespace RadiationSimulation
             }
             instance = this;
             DontDestroyOnLoad(gameObject);
+            RadiationSimulationEvents.ParticleSpawned += OnParticleSpawned;
             RadiationSimulationEvents.ParticleDespawned += OnParticleDespawned;
             
             
@@ -72,6 +73,7 @@ namespace RadiationSimulation
 
         private void OnDestroy()
         {
+            RadiationSimulationEvents.ParticleSpawned -= OnParticleSpawned;
             RadiationSimulationEvents.ParticleDespawned -= OnParticleDespawned;
             foreach (TrailRenderer trail in gammaTrails.Values)
                 if (trail != null) Destroy(trail.gameObject);
@@ -83,37 +85,52 @@ namespace RadiationSimulation
             if (material != null) Destroy(material);
         }
 
+        private void OnParticleSpawned(RadiationParticle particle)
+        {
+            if (particle == null || particle.ParticleType != RadiationParticleType.Gamma || particle.Source == null) return;
+            OnParticleDespawned(particle);
+            TrailRenderer trail = AcquireGammaTrail(particle.Source, particle.Position);
+            gammaTrails.Add(particle, trail);
+        }
+
         private void OnParticleDespawned(RadiationParticle particle)
         {
             if (particle == null || !gammaTrails.TryGetValue(particle, out TrailRenderer trail)) return;
             gammaTrails.Remove(particle);
             if (trail == null) return;
+            trail.emitting = false;
             trail.Clear();
             trail.gameObject.SetActive(false);
             if (trailPool.Count < MaxPooledTrails) trailPool.Push(trail);
             else Destroy(trail.gameObject);
         }
 
-        private TrailRenderer AcquireGammaTrail(RadiationSource source)
+        private TrailRenderer AcquireGammaTrail(RadiationSource source, Vector3 position)
         {
             TrailRenderer trail;
             if (trailPool.Count > 0)
             {
                 trail = trailPool.Pop();
-                trail.gameObject.SetActive(true);
+                // Keep the renderer disabled while moving it to the new particle position.
+                trail.emitting = false;
+                trail.gameObject.SetActive(false);
             }
             else
             {
                 var trailObject = new GameObject("Gamma Trail");
+                trailObject.SetActive(false);
                 trail = trailObject.AddComponent<TrailRenderer>();
             }
             trail.time = 0.35f;
             trail.minVertexDistance = 0.01f;
             trail.widthMultiplier = Mathf.Max(source.MinParticleSize, 0.0125f);
             trail.material = material;
-            trail.startColor = new Color(1f, .92f, .18f, 0.9f);
-            trail.endColor = new Color(1f, .65f, .05f, 0f);
+            trail.startColor = new Color(0.1f, 1f, 0.2f, 0.95f);
+            trail.endColor = new Color(0.1f, 1f, 0.2f, 0f);
+            trail.transform.position = position;
             trail.Clear();
+            trail.gameObject.SetActive(true);
+            trail.emitting = true;
             return trail;
         }
 
@@ -130,7 +147,7 @@ namespace RadiationSimulation
                 {
                     if (!gammaTrails.TryGetValue(particle, out TrailRenderer trail))
                     {
-                        trail = AcquireGammaTrail(source);
+                        trail = AcquireGammaTrail(source, particle.Position);
                         gammaTrails.Add(particle, trail);
                     }
                     trail.transform.position = particle.Position;
