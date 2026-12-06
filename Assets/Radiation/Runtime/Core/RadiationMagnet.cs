@@ -9,12 +9,22 @@ namespace RadiationSimulation
     
     public sealed class RadiationMagnet : MonoBehaviour, IInspectable, IMovementTargetProvider
     {
+        [System.Serializable]
+        public sealed class FieldSource
+        {
+            [Tooltip("Точка и направление локальной оси Y, задающие источник поля.")]
+            public Transform origin;
+            public RadiationMagnetPolarity polarity = RadiationMagnetPolarity.Attract;
+        }
+
         private static readonly List<RadiationMagnet> ActiveMagnets = new();
         [Tooltip("Необязательно: объект, который должен перемещаться при выборе магнита. Если не задан, используется корень модели.")]
         [SerializeField] private Transform movementTarget;
+        [Tooltip("Дополнительные точки поля. Пустой массив сохраняет прежнее поведение: используется Transform этого компонента и общая полярность.")]
+        [SerializeField] private FieldSource[] fieldSources = System.Array.Empty<FieldSource>();
+        [SerializeField] private RadiationMagnetPolarity polarity = RadiationMagnetPolarity.Attract;
         [SerializeField, Min(0.01f)] private float radius = 3f;
         [SerializeField, Min(0f)] private float strength = 8f;
-        [SerializeField] private RadiationMagnetPolarity polarity = RadiationMagnetPolarity.Attract;
         [SerializeField, Range(0.1f, 4f)] private float falloff = 2f;
         [SerializeField, Min(0f)] private float maxAcceleration = 100f;
         [SerializeField, Min(0f)] private float maxParticleSpeed = 50f;
@@ -81,28 +91,36 @@ namespace RadiationSimulation
                     continue;
                 }
                 if (m.strength <= 0f) continue;
-                Transform magnetTransform = m.transform;
-                Vector3 delta = position - magnetTransform.position;
-                float radius = m.radius;
-                float field = m.strength;
-                if (!m.affectParticlesOutsideRadius)
+                if (m.fieldSources == null || m.fieldSources.Length == 0)
                 {
-                    
-                    
-                    
-                    float distSq = delta.sqrMagnitude;
-                    float radiusSq = radius * radius;
-                    if (distSq >= radiusSq) continue;
-                    field *= Mathf.Pow(Mathf.Clamp01(1f - Mathf.Sqrt(distSq) / radius), m.falloff);
+                    result += m.EvaluateSource(m.transform, m.polarity, position, velocity, chargeToMass);
+                    continue;
                 }
-                float sign = m.polarity == RadiationMagnetPolarity.Attract ? 1f : -1f;
-                Vector3 omega = chargeToMass * sign * field * magnetTransform.up;
-                
-                if (m.maxAcceleration > 0f && velocity.sqrMagnitude > 1e-12f)
-                    omega = Vector3.ClampMagnitude(omega, m.maxAcceleration / velocity.magnitude);
-                result += omega;
+
+                foreach (FieldSource source in m.fieldSources)
+                {
+                    if (source == null || source.origin == null) continue;
+                    result += m.EvaluateSource(source.origin, source.polarity, position, velocity, chargeToMass);
+                }
             }
             return result;
+        }
+
+        private Vector3 EvaluateSource(Transform origin, RadiationMagnetPolarity sourcePolarity,
+            Vector3 position, Vector3 velocity, float chargeToMass)
+        {
+            float field = strength;
+            if (!affectParticlesOutsideRadius)
+            {
+                float distSq = (position - origin.position).sqrMagnitude;
+                if (distSq >= radius * radius) return Vector3.zero;
+                field *= Mathf.Pow(Mathf.Clamp01(1f - Mathf.Sqrt(distSq) / radius), falloff);
+            }
+            float sign = sourcePolarity == RadiationMagnetPolarity.Attract ? 1f : -1f;
+            Vector3 omega = chargeToMass * sign * field * origin.up;
+            if (maxAcceleration > 0f && velocity.sqrMagnitude > 1e-12f)
+                omega = Vector3.ClampMagnitude(omega, maxAcceleration / velocity.magnitude);
+            return omega;
         }
 
         public static Vector3 EvaluateAcceleration(Vector3 position, Vector3 velocity, RadiationParticle particle) =>
@@ -114,7 +132,6 @@ namespace RadiationSimulation
             return max;
         }
 
-        private static readonly string[] PolarityOptions = { "B +локальная Y", "B −локальная Y" };
         public string InspectorTitle => "Магнит";
         public string InspectorSummary => $"Поле {strength:0.00} · радиус {radius:0.00}" + (enabled ? "" : " · выключен");
         public int InspectorOrder => 3;
@@ -128,10 +145,10 @@ namespace RadiationSimulation
             fields.Add(InspectField.Toggle(1, "Влияние на частицы", enabled, ""));
             fields.Add(InspectField.Slider(2, "Радиус", radius, .01f, 20f, "0.00", ""));
             fields.Add(InspectField.Slider(3, "Сила поля", strength, 0f, 80f, "0.00", ""));
-            fields.Add(InspectField.Choice(4, "Полярность", (int)polarity, PolarityOptions));
             fields.Add(InspectField.Slider(5, "Спад поля", falloff, .1f, 4f, "0.00", ""));
             fields.Add(InspectField.Slider(6, "Предел ускорения", maxAcceleration, 0f, 200f, "0.0", "0: без ограничения."));
             fields.Add(InspectField.Toggle(7, "Поле вне радиуса", affectParticlesOutsideRadius, ""));
+            fields.Add(InspectField.Button(8, "Поменять полярность"));
         }
         public void ApplyProperties(in InspectData data)
         {
@@ -140,10 +157,14 @@ namespace RadiationSimulation
                 case 1: enabled = data.AsBool; break;
                 case 2: radius = Mathf.Max(.01f, data.Value); break;
                 case 3: strength = Mathf.Max(0f, data.Value); break;
-                case 4: polarity = (RadiationMagnetPolarity)Mathf.Clamp(data.AsInt, 0, 1); break;
                 case 5: falloff = Mathf.Clamp(data.Value, .1f, 4f); break;
                 case 6: maxAcceleration = Mathf.Max(0f, data.Value); break;
                 case 7: affectParticlesOutsideRadius = data.AsBool; break;
+                case 8:
+                    Vector3 localAngles = transform.localEulerAngles;
+                    localAngles.x = Mathf.Repeat(localAngles.x + 180f, 360f);
+                    transform.localEulerAngles = localAngles;
+                    break;
             }
         }
         private void OnValidate()
@@ -151,15 +172,29 @@ namespace RadiationSimulation
             radius = Mathf.Max(.01f, radius);
             strength = Mathf.Max(0f, strength);
             maxAcceleration = Mathf.Max(0f, maxAcceleration);
+            maxParticleSpeed = Mathf.Max(0f, maxParticleSpeed);
+            falloff = Mathf.Clamp(falloff, .1f, 4f);
         }
 
         private void OnDrawGizmosSelected()
         {
-            Gizmos.color = polarity == RadiationMagnetPolarity.Attract
+            if (fieldSources == null || fieldSources.Length == 0)
+            {
+                DrawSourceGizmo(transform, polarity);
+                return;
+            }
+            foreach (FieldSource source in fieldSources)
+                if (source != null && source.origin != null)
+                    DrawSourceGizmo(source.origin, source.polarity);
+        }
+
+        private void DrawSourceGizmo(Transform origin, RadiationMagnetPolarity sourcePolarity)
+        {
+            Gizmos.color = sourcePolarity == RadiationMagnetPolarity.Attract
                 ? new Color(.1f, .4f, 1f, .3f)
                 : new Color(1f, .15f, .1f, .3f);
-            Gizmos.DrawWireSphere(transform.position, radius);
-            Gizmos.DrawLine(transform.position, transform.position + transform.up * .5f);
+            Gizmos.DrawWireSphere(origin.position, radius);
+            Gizmos.DrawLine(origin.position, origin.position + origin.up * .5f);
         }
     }
 }
