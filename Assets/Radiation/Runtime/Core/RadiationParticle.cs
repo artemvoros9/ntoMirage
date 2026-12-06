@@ -374,20 +374,44 @@ namespace RadiationSimulation
                 }
 
                 float dt = Mathf.Min(remain, remainingLifetime);
-                Vector3 omega = RadiationMagnet.EvaluateAngularVelocity(position, velocity, this);
-                
-                float omegaMagnitude = ParticleType == RadiationParticleType.Gamma ? 0f : omega.magnitude;
-                
-                
-                if (omegaMagnitude > 1e-6f)
+                float accelMagnitude = 0f;
+                if (ParticleType != RadiationParticleType.Gamma)
                 {
-                    dt = Mathf.Min(dt, 0.1f / omegaMagnitude);
-                    velocity = RadiationMath.RotateByAngularVelocity(velocity, omega, dt);
+                    Vector3 omega = RadiationMagnet.EvaluateAngularVelocity(position, velocity, this);
+                    Vector3 linearAccel = RadiationMagnet.EvaluateLinearAcceleration(position, velocity, this);
+                    float omegaMagnitude = omega.magnitude;
+                    accelMagnitude = linearAccel.magnitude;
+                    if (omegaMagnitude > 1e-6f)
+                    {
+                        dt = Mathf.Min(dt, 0.1f / omegaMagnitude);
+                    }
+                    if (accelMagnitude > 1e-6f)
+                    {
+                        float speedRef = Mathf.Max(1f, velocity.magnitude);
+                        dt = Mathf.Min(dt, Mathf.Max(0.001f, 0.1f * speedRef / accelMagnitude));
+                    }
+                    if (omegaMagnitude > 1e-6f)
+                    {
+                        velocity = RadiationMath.RotateByAngularVelocity(velocity, omega, dt);
+                    }
+                    if (accelMagnitude > 1e-6f)
+                    {
+                        velocity += linearAccel * dt;
+                        float maxSpeed = RadiationMagnet.GetMaximumParticleSpeed();
+                        if (maxSpeed > 0f && !float.IsPositiveInfinity(maxSpeed))
+                            velocity = Vector3.ClampMagnitude(velocity, maxSpeed);
+                    }
                 }
 
                 float speedNow = velocity.magnitude;
                 if (speedNow <= 1e-6f)
                 {
+                    if (accelMagnitude > 1e-6f)
+                    {
+                        remainingLifetime -= dt;
+                        remain -= dt;
+                        continue;
+                    }
                     Despawn();
                     break;
                 }
