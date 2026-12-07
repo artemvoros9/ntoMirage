@@ -536,18 +536,11 @@ namespace RadiationSimulation
                 Vector3 p = dragRay.GetPoint(distance) + new Vector3(dragOffset.x, 0f, dragOffset.z);
                 Transform movementTransform = GetMovementTransform(selectedObject);
                 if (movementTransform == null) return;
-                Vector3 previousPosition = movementTransform.position;
-                movementTransform.position = new Vector3(p.x, height, p.z);
-                Physics.SyncTransforms();
-                
-                
-                
-                
-                if (HasExternalOverlap(movementTransform))
-                {
-                    movementTransform.position = previousPosition;
-                    Physics.SyncTransforms();
-                }
+                Vector3 desiredPosition = new Vector3(p.x, height, p.z);
+                // Move through the shared swept-overlap guard instead of teleporting.
+                // This prevents tunnelling and also checks non-selectable colliders
+                // such as the floor prefab and radiation dosimeter volume.
+                ModelOverlapGuard.TryMove(movementTransform.gameObject, desiredPosition, true, out _);
             }
         }
 

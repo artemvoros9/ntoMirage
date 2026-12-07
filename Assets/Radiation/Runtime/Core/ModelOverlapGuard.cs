@@ -162,7 +162,8 @@ namespace RadiationSimulation
             if (hitTransform.IsChildOf(candidate.transform) || candidate.transform.IsChildOf(hitTransform)) return false;
             if (hit.GetComponentInParent<RadiationInteractionHandle>() != null) return false;
             if (hit.GetComponentInParent<RadiationParticle>() != null) return false;
-            if (IsDosimeterFieldSensor(hitTransform)) return false;
+            // Dosimeters still measure radiation as volumes, but their solid
+            // colliders must stop dragged objects just like other visible models.
             
             
             
@@ -193,7 +194,9 @@ namespace RadiationSimulation
             
             
             float tolerance = ContactTolerance * Mathf.Min(SmallestExtent(ownBounds), SmallestExtent(otherBounds));
-            if (!SupportsPenetration(own) || !SupportsPenetration(other))
+            // One primitive/convex collider is enough for ComputePenetration.
+            // Do not treat the entire bounds of a concave room as a solid box.
+            if (!SupportsPenetration(own) && !SupportsPenetration(other))
                 return BoundsPenetration(ownBounds, otherBounds, tolerance);
 
             
@@ -227,11 +230,15 @@ namespace RadiationSimulation
             float distance = delta.magnitude;
             if (distance <= 0.000001f) return destination;
             float step = Mathf.Max(0.0001f, 0.5f * SmallestOwnExtent());
-            int steps = Mathf.Clamp(Mathf.CeilToInt(distance / step), 1, MaxSubSteps);
+            // Limit travel per call, not sampling density: spreading 64 samples
+            // across an arbitrarily long cursor jump can skip thin obstacles.
+            float travel = Mathf.Min(distance, step * MaxSubSteps);
+            int steps = Mathf.Clamp(Mathf.CeilToInt(travel / step), 1, MaxSubSteps);
+            Vector3 movement = delta * (travel / distance);
             Vector3 reached = origin;
             for (int i = 1; i <= steps; i++)
             {
-                Vector3 position = origin + delta * ((float)i / steps);
+                Vector3 position = origin + movement * ((float)i / steps);
                 if (DepthAt(position - origin) > budget) break;
                 reached = position;
             }

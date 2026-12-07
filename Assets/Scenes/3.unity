@@ -905,7 +905,7 @@ PrefabInstance:
       objectReference: {fileID: 7100000000000001, guid: 8d95ad55c7e976546beddf29acebc625, type: 3}
     - target: {fileID: 4743729480102290916, guid: 89dd69e9645dbbd41a98e0b5504c3bd6, type: 3}
       propertyPath: maxParticleSize
-      value: 0.6
+      value: 0.06
       objectReference: {fileID: 0}
     - target: {fileID: 4743729480102290916, guid: 89dd69e9645dbbd41a98e0b5504c3bd6, type: 3}
       propertyPath: minParticleSize
